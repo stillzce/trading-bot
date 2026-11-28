@@ -33,22 +33,31 @@ def sim(df, side, allow, t_from):
         lower = pd.Series(l).rolling(EN).min().to_numpy()
         trail = ema(c + ATRM * atr, 3)
     trades, pos = [], None
+    raw = c - ATRM * atr if side > 0 else c + ATRM * atr  # стоп 2N від поточного закриття
     for i in range(max(EN, ATRP) + 1, len(c) - 1):
         up, dn = c[i] >= upper[i - 1], c[i] <= lower[i - 1]
         if pos is not None:
-            stop = c[i] <= trail[i - 1] if side > 0 else c[i] >= trail[i - 1]
-            if (dn if side > 0 else up) or stop:
+            sp = pos["sp"]
+            hit = (l[i] <= sp) if side > 0 else (h[i] >= sp)
+            if hit:  # стоп всередині свічки (якщо геп — по відкриттю)
+                ex = min(o[i], sp) if side > 0 else max(o[i], sp)
+            elif (dn if side > 0 else up):  # вихід по каналу 10 — по відкриттю наступної
                 ex = o[i + 1]
+            else:
+                ex = None
+                pos["sp"] = max(sp, raw[i]) if side > 0 else min(sp, raw[i])  # тягнемо лише в бік прибутку
+            if ex is not None:
                 g = (ex / pos["e"] - 1) * side
                 risk = pos["risk"] / pos["e"]
                 net = g - 2 * FEE_SIDE
-                trades.append({"t": str(pos["t"]), "g": g, "net": net, "R": net / risk if risk > 0 else 0})
+                trades.append({"t": str(pos["t"]), "g": g, "net": net, "R": net / risk if risk > 0 else 0,
+                               "how": "стоп" if hit else "канал"})
                 pos = None
                 continue
         if pos is None and t[i] >= t_from and (up if side > 0 else dn) and allow(t[i]):
             e = o[i + 1]
-            risk = abs(e - trail[i])
-            pos = {"e": e, "t": t[i + 1], "risk": risk}
+            risk = ATRM * atr[i]
+            pos = {"e": e, "t": t[i + 1], "risk": risk, "sp": e - risk * side}
     return trades
 
 
@@ -60,7 +69,8 @@ def st(tr):
     g = np.array([x["g"] for x in tr]) * 100
     w = net[net > 0]
     eq = np.r_[0, np.cumsum(R)]
-    return {"n": len(tr), "win%": round(len(w) / len(tr) * 100), "gross%": round(g.sum(), 2),
+    return {"stops": sum(x.get("how") == "стоп" for x in tr), "avgW_R": round(float(R[R > 0].mean()), 2) if (R > 0).any() else 0,
+            "n": len(tr), "win%": round(len(w) / len(tr) * 100), "gross%": round(g.sum(), 2),
             "net%": round(net.sum(), 2), "R": round(R.sum(), 1),
             "PF": round(w.sum() / -net[net <= 0].sum(), 2) if (net <= 0).any() else None,
             "DD_R": round(float((np.maximum.accumulate(eq) - eq).max()), 1)}
@@ -99,15 +109,14 @@ def run(src):
         print(sym, "1m", m1.index[0], "→", m1.index[-1], "контекст:", days, flush=True)
         for tf in (1, 3, 5, 15, 30, 60):
             df = m1 if tf == 1 else (h1 if tf == 60 else resample(m1, tf))
-            for mode in ("тижд з контекстом", "тижд проти контексту"):
+            for mode in ("день з контекстом", "день проти контексту"):
                 tr = []
                 for side in (1, -1):
                     want = "BULL" if side > 0 else "BEAR"
-                    if mode == "тижд з контекстом":
-                        ok = wb == want
+                    if mode == "день з контекстом":
+                        allow = lambda t, w=want: bias_at(t) == w
                     else:
-                        ok = wb not in (want, "NEUTRAL")
-                    allow = lambda t, ok=ok: ok
+                        allow = lambda t, w=want: bias_at(t) not in (w, "NEUTRAL", None)
                     tr += sim(df, side, allow, week)
                 res.setdefault((mode, tf), []).extend(tr)
                 res.setdefault((mode, tf, sym), []).extend(tr)
