@@ -2200,6 +2200,10 @@ def main():
         print("ВІДКРИТІ:", [(t["sym"], t["side"], t["tf"], t["base"], t["t_open"]) for t in st.get("trades", [])])
         print("ЖУРНАЛ:", [(j["sym"], j["side"], j["t_open"], j.get("t_close"), j["how"], j["total"])
                           for j in st.get("journal", [])])
+    elif mode.startswith("turtleopt"):
+        os.environ["BT7"] = "1"
+        import turtleopt
+        turtleopt.run(src, int(arg))
     elif mode == "turtle":
         os.environ["BT7"] = "1"
         import turtlebt as _t
