@@ -66,13 +66,23 @@ def st(tr):
             "DD_R": round(float((np.maximum.accumulate(eq) - eq).max()), 1)}
 
 
+def weekly_bias(h1, week):
+    w = h1[h1.index < week].resample("W-MON", label="left", closed="left").agg(
+        {"open": "first", "high": "max", "low": "min", "close": "last"}).dropna()
+    for b in range(1, min(4, len(w) - 1) + 1):
+        bb, why = bot.bias_of(w.iloc[-b], w.iloc[-b - 1])
+        if bb != "NEUTRAL":
+            return bb, f"{why} (тиждень {w.index[-b]:%d.%m})"
+    return "NEUTRAL", "нейтральний"
+
+
 def run(src):
     now = pd.Timestamp.now(tz="UTC")
     okx = src if type(src).__name__ == "OkxSource" else getattr(src, "okx", None)
     week = pd.Timestamp("2026-11-23", tz="UTC")
     res = {}
     for sym in bot.SYMBOLS:
-        m1 = okx.bars(sym, "1m", week - pd.Timedelta(days=2))[["open", "high", "low", "close"]].astype(float)
+        m1 = okx.bars(sym, "1m", week - pd.Timedelta(days=4))[["open", "high", "low", "close"]].astype(float)
         h1 = okx.bars(sym, "1H", now - pd.Timedelta(days=30))[["open", "high", "low", "close"]].astype(float)
         m1 = m1[m1.index + pd.Timedelta(minutes=1) <= now.floor("min")]
         sess = session_table_crypto(h1)
@@ -84,17 +94,20 @@ def run(src):
             return bias[k] if k >= 0 else None
 
         days = {str(s)[:10]: b for s, b in zip(sess["start"], bias) if s >= week}
+        wb, wwhy = weekly_bias(h1, week)
+        print(sym, "ТИЖДЕНЬ", wb, wwhy, flush=True)
         print(sym, "1m", m1.index[0], "→", m1.index[-1], "контекст:", days, flush=True)
-        for tf in (1, 3, 5, 15):
-            df = m1 if tf == 1 else resample(m1, tf)
-            for mode in ("з контекстом", "проти контексту"):
+        for tf in (1, 3, 5, 15, 30, 60):
+            df = m1 if tf == 1 else (h1 if tf == 60 else resample(m1, tf))
+            for mode in ("тижд з контекстом", "тижд проти контексту"):
                 tr = []
                 for side in (1, -1):
                     want = "BULL" if side > 0 else "BEAR"
-                    if mode == "з контекстом":
-                        allow = lambda t, w=want: bias_at(t) == w
+                    if mode == "тижд з контекстом":
+                        ok = wb == want
                     else:
-                        allow = lambda t, w=want: bias_at(t) not in (w, "NEUTRAL", None)
+                        ok = wb not in (want, "NEUTRAL")
+                    allow = lambda t, ok=ok: ok
                     tr += sim(df, side, allow, week)
                 res.setdefault((mode, tf), []).extend(tr)
                 res.setdefault((mode, tf, sym), []).extend(tr)
