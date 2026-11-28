@@ -2200,6 +2200,10 @@ def main():
         print("ВІДКРИТІ:", [(t["sym"], t["side"], t["tf"], t["base"], t["t_open"]) for t in st.get("trades", [])])
         print("ЖУРНАЛ:", [(j["sym"], j["side"], j["t_open"], j.get("t_close"), j["how"], j["total"])
                           for j in st.get("journal", [])])
+    elif mode == "turtle":
+        os.environ["BT7"] = "1"
+        import turtlebt as _t
+        _t.run(src)
     elif mode == "fvgstudy":
         os.environ.setdefault("BT_M1_DAYS", "180")
         os.environ.setdefault("OKX_MAX_PAGES", "2700")
