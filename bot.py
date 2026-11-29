@@ -2204,6 +2204,10 @@ def main():
         os.environ["BT7"] = "1"
         import turtleopt
         turtleopt.run(src, int(arg))
+    elif mode == "turtlefit":
+        os.environ["BT7"] = "1"
+        import turtlefit
+        turtlefit.run(src)
     elif mode == "turtlem1":
         os.environ["BT7"] = "1"
         import turtlem1
