@@ -10,7 +10,7 @@
     до тижня; до нього < 1R → не входимо (сетап живе далі).
 Вихід: стоп; або після входу на будь-якому ТФ WT ≥ 60 (протилежна вершина) → найближчий бичачий FVG цього ТФ
 під ціною; закриття свічки цього ТФ під ним → вихід усієї позиції; або 10 днів.
-Позицій може бути кілька. Сетап живе до входу або 48 год. Контекст — два прогони: з денним контекстом і без."""
+Позицій може бути кілька. Сетап = останнє дно: нове дно на тому ж/старшому ТФ перезапускає сетап; живе ≤ 20 свічок свого ТФ (≤ 48 год). Контекст — два прогони: з денним контекстом і без."""
 import json
 import time
 import numpy as np
@@ -149,11 +149,13 @@ def run_engine(D, DD, atr_at, bias_at, use_ctx, t_from):
                 inz = w * sg <= -60
                 if inz and not zone[sg][tf]:
                     s = setup[sg]
-                    if s is None:
+                    xi = TFS.index(tf)
+                    if s is None or xi >= s["top"]:
+                        # нове дно на тому ж або старшому ТФ → новий сетап (старий інвалідовано)
                         setup[sg] = {"start": t, "ext": D[tf]["l"][j] if sg == 1 else D[tf]["h"][j],
-                                     "tmin": TFS.index(tf), "tfs": {tf}}
+                                     "tmin": xi, "top": xi, "tfs": {tf}}
                     else:
-                        s["tmin"] = min(s["tmin"], TFS.index(tf))
+                        s["tmin"] = min(s["tmin"], xi)
                         s["tfs"].add(tf)
                 zone[sg][tf] = inz
         for sg in (1, -1):
@@ -161,7 +163,7 @@ def run_engine(D, DD, atr_at, bias_at, use_ctx, t_from):
             if s is None:
                 continue
             s["ext"] = min(s["ext"], lo1) if sg == 1 else max(s["ext"], hi1)
-            if t - s["start"] > 48 * 60:
+            if t - s["start"] > min(48 * 60, 20 * mtf.MIN[TFS[s["top"]]]):
                 setup[sg] = None
                 continue
             at = atr_at(t)
