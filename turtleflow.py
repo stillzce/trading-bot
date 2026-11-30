@@ -57,7 +57,7 @@ def load_coin(coin, now):
         urls.append(f"{URL}/daily/klines/{sym}/1h/{sym}-1h-{d:%Y-%m-%d}.zip")
         d += pd.Timedelta(days=1)
     furls = [f"{URL}/monthly/fundingRate/{sym}/{sym}-fundingRate-{m:%Y-%m}.zip" for m in months(START, last_full)]
-    days = pd.date_range("2021-12-01", now.floor("D") - pd.Timedelta(days=1), freq="D", tz="UTC")
+    days = pd.date_range(pd.Timestamp("2021-12-01", tz="UTC"), now.floor("D") - pd.Timedelta(days=1), freq="D")
     murls = [f"{URL}/daily/metrics/{sym}/{sym}-metrics-{x:%Y-%m-%d}.zip" for x in days]
     with ThreadPoolExecutor(32) as ex:
         k = list(ex.map(get_rows, urls))
