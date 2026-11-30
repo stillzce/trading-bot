@@ -1,0 +1,290 @@
+"""Дослідницький рушій MTF v2 (правила з документа «MTF v2 — правила стратегії», 30.11). Бота НЕ змінює.
+Режим mtfv2:SYM:YEAR — хвилинки Binance за рік (+місяць розігріву), денні свічки з 2019 для FVG дня/тижня.
+
+Вхід (лонг; шорт дзеркально):
+ 1) тригер — WT будь-якого ТФ (M1…H12) входить у зону ≤ −60 на закритій свічці → сетап, екстремум = мінімум від старту;
+ 2) зона закріпу — ведмежі FVG (над ціною) ТФ ≥ найменшого ТФ у зоні; суміжні FVG одного ТФ = одна зона;
+ 3) закріп — свічка ТФ зони закрилась вище верху зони (власний край FVG, без гнотів);
+    якщо над ціною в межах 1.5 ATR M15 (або ціна всередині) є ведмежий FVG СТАРШОГО ТФ — чекаємо закріп за ним;
+ 4) стоп — за екстремумом; 5) перешкода — найближчий ведмежий FVG над входом на ТФ, старших за ТФ закріпу,
+    до тижня; до нього < 1R → не входимо (сетап живе далі).
+Вихід: стоп; або після входу на будь-якому ТФ WT ≥ 60 (протилежна вершина) → найближчий бичачий FVG цього ТФ
+під ціною; закриття свічки цього ТФ під ним → вихід усієї позиції; або 10 днів.
+Позицій може бути кілька. Сетап живе до входу або 48 год. Контекст — два прогони: з денним контекстом і без."""
+import json
+import time
+import numpy as np
+import pandas as pd
+import mtf
+from mtf import TFS
+from bt4 import resample
+from bt7 import session_table_crypto, FEE
+from mtffeat import load
+from turtlebig import URL
+from turtleflow import get_rows, fl
+from concurrent.futures import ThreadPoolExecutor
+
+NEAR = 1.5
+OBST_R = 1.0
+TFX = TFS + ["1D", "1W"]
+
+
+def daily(sym, now):
+    last_full = now.to_period("M").to_timestamp().tz_localize("UTC")
+    m, urls = pd.Timestamp("2019-09-01", tz="UTC"), []
+    while m < last_full:
+        urls.append(f"{URL}/monthly/klines/{sym}/1d/{sym}-1d-{m:%Y-%m}.zip")
+        m += pd.DateOffset(months=1)
+    d = last_full
+    while d < now.floor("D"):
+        urls.append(f"{URL}/daily/klines/{sym}/1d/{sym}-1d-{d:%Y-%m-%d}.zip")
+        d += pd.Timedelta(days=1)
+    with ThreadPoolExecutor(16) as ex:
+        parts = list(ex.map(get_rows, urls))
+    rows = [r for p in parts if p for r in p]
+    df = pd.DataFrame([(int(fl(r[0])), fl(r[1]), fl(r[2]), fl(r[3]), fl(r[4])) for r in rows],
+                      columns=["t", "open", "high", "low", "close"])
+    df["t"] = pd.to_datetime(np.where(df["t"] > 1e14, df["t"] // 1000, df["t"]), unit="ms", utc=True)
+    df = df.set_index("t").sort_index()
+    return df[~df.index.duplicated()]
+
+
+class Book:
+    """FVG одного ТФ. bull — під ціною (підтримка), bear — над ціною (опір). [lo, hi, j]."""
+
+    def __init__(self):
+        self.bull, self.bear = [], []
+        self.prev_bull, self.prev_bear = [], []
+
+    def close(self, j, h, l, c):
+        if j >= 2:
+            if l[j] > h[j - 2]:
+                self.bull.append([h[j - 2], l[j], j])
+            if h[j] < l[j - 2]:
+                self.bear.append([h[j], l[j - 2], j])
+        cj = c[j]
+        self.prev_bull, self.prev_bear = list(self.bull), list(self.bear)
+        self.bull = [z for z in self.bull if cj >= z[0]]
+        self.bear = [z for z in self.bear if cj <= z[1]]
+
+    @staticmethod
+    def merged(zs):
+        if not zs:
+            return []
+        zs = sorted(zs, key=lambda z: z[0])
+        out = [list(zs[0])]
+        for z in zs[1:]:
+            cur = out[-1]
+            if z[0] <= cur[1] or abs(z[2] - cur[2]) <= 2:
+                cur[0], cur[1], cur[2] = min(cur[0], z[0]), max(cur[1], z[1]), max(cur[2], z[2])
+            else:
+                out.append(list(z))
+        return out
+
+
+def run_engine(D, DD, atr_at, bias_at, use_ctx, t_from):
+    """D — ТФ M1…H12 (mtf.prep), DD — {'1D':…, '1W':…} масиви t,h,l,c. Повертає входи з результатами."""
+    books = {tf: Book() for tf in TFX}
+    ti = {tf: 0 for tf in TFX}
+    src = {**{tf: D[tf] for tf in TFS}, **DD}
+    a1 = D["1m"]
+    zone = {sg: {tf: False for tf in TFS} for sg in (1, -1)}
+    setup = {1: None, -1: None}
+    pos = []
+    trades = []
+    for k in range(len(a1["t"])):
+        t = int(a1["t"][k])
+        hi1, lo1 = a1["h"][k], a1["l"][k]
+        closed = []
+        for tf in TFX:
+            arr = src[tf]
+            j = ti[tf]
+            if j < len(arr["t"]) and arr["t"][j] <= t:
+                ti[tf] = j + 1
+                books[tf].close(j, arr["h"], arr["l"], arr["c"])
+                closed.append((tf, j))
+        # 1) позиції: стоп і швидкий вихід
+        still = []
+        for p in pos:
+            sg = p["sg"]
+            if (sg == 1 and lo1 <= p["stop"]) or (sg == -1 and hi1 >= p["stop"]):
+                p.update(exit=p["stop"], how="стоп", t1=t)
+                trades.append(p)
+                continue
+            done = False
+            for tf, j in closed:
+                if tf not in TFS:
+                    continue
+                arr = D[tf]
+                w, c = arr["w"][j], arr["c"][j]
+                if w == w and w * sg >= 60 and tf not in p["arm"]:
+                    zs = Book.merged(books[tf].bull if sg == 1 else [[-z[1], -z[0], z[2]] for z in books[tf].bear])
+                    cc = c * sg
+                    below = [z for z in zs if z[1] <= cc]
+                    if below:
+                        p["arm"][tf] = max(below, key=lambda z: z[1])[0]
+                if tf in p["arm"] and c * sg < p["arm"][tf]:
+                    p.update(exit=c, how=f"вихід {tf}", t1=t)
+                    trades.append(p)
+                    done = True
+                    break
+            if done:
+                continue
+            if t - p["t0"] > 10 * 1440:
+                p.update(exit=a1["c"][k], how="час", t1=t)
+                trades.append(p)
+                continue
+            still.append(p)
+        pos = still
+        # 2) тригери і сетапи
+        for tf, j in closed:
+            if tf not in TFS:
+                continue
+            w = D[tf]["w"][j]
+            if w != w:
+                continue
+            for sg in (1, -1):
+                inz = w * sg <= -60
+                if inz and not zone[sg][tf]:
+                    s = setup[sg]
+                    if s is None:
+                        setup[sg] = {"start": t, "ext": D[tf]["l"][j] if sg == 1 else D[tf]["h"][j],
+                                     "tmin": TFS.index(tf), "tfs": {tf}}
+                    else:
+                        s["tmin"] = min(s["tmin"], TFS.index(tf))
+                        s["tfs"].add(tf)
+                zone[sg][tf] = inz
+        for sg in (1, -1):
+            s = setup[sg]
+            if s is None:
+                continue
+            s["ext"] = min(s["ext"], lo1) if sg == 1 else max(s["ext"], hi1)
+            if t - s["start"] > 48 * 60:
+                setup[sg] = None
+                continue
+            at = atr_at(t)
+            if not at:
+                continue
+            for tf, j in closed:
+                if tf not in TFS or TFS.index(tf) < s["tmin"]:
+                    continue
+                c = D[tf]["c"][j]
+                cprev = D[tf]["c"][j - 1] if j >= 1 else c
+                # опір у «лонгових» координатах (для шорта дзеркалимо)
+                def res(tfx):
+                    b = books[tfx]
+                    return Book.merged(b.bear if sg == 1 else [[-z[1], -z[0], z[2]] for z in b.bull])
+                cc, pc, ext = c * sg, cprev * sg, s["ext"] * sg
+                bk = books[tf]
+                before = Book.merged(bk.prev_bear if sg == 1 else [[-z[1], -z[0], z[2]] for z in bk.prev_bull])
+                hit = [z for z in before if z[0] > ext and pc <= z[1] < cc]
+                if not hit:
+                    continue
+                zsel = max(hit, key=lambda z: z[1])
+                ti_ = TFS.index(tf)
+                # старший ТФ важливіший: ведмежий FVG старшого ТФ прямо над ціною або ціна в ньому → чекаємо
+                blocked = False
+                for tfh in TFX[ti_ + 1:]:
+                    for z in res(tfh):
+                        if z[1] > cc and z[0] <= cc + NEAR * at:
+                            blocked = True
+                            break
+                    if blocked:
+                        break
+                if blocked:
+                    continue
+                if use_ctx and bias_at(t) != ("BULL" if sg == 1 else "BEAR"):
+                    continue
+                e = c
+                stop = s["ext"] - sg * e * 0.0001
+                R = sg * (e - stop)
+                if R <= e * 0.0003:
+                    continue
+                obst = None
+                obst_tf = None
+                for tfh in TFX[ti_ + 1:]:
+                    for z in res(tfh):
+                        if z[1] > cc:
+                            d = max(0.0, z[0] - cc)
+                            if obst is None or d < obst:
+                                obst, obst_tf = d, tfh
+                obst_R = (obst / R) if obst is not None else 99.0
+                if obst_R < OBST_R:
+                    continue
+                if t >= t_from:
+                    pos.append({"sg": sg, "entry": e, "stop": stop, "R": R, "t0": t, "ftf": tf, "tmin": TFS[s["tmin"]],
+                                "tfs": sorted(s["tfs"], key=TFS.index), "zone": [zsel[0] * sg, zsel[1] * sg],
+                                "obst_R": round(obst_R, 2), "obst_tf": obst_tf, "arm": {}, "k0": k})
+                setup[sg] = None
+                break
+    for p in pos:
+        p.update(exit=a1["c"][-1], how="відкрита", t1=int(a1["t"][-1]))
+        trades.append(p)
+    return trades
+
+
+def run(arg):
+    sym, year = arg.split(":")
+    year = int(year)
+    now = pd.Timestamp.now(tz="UTC")
+    y0 = pd.Timestamp(f"{year}-01-01", tz="UTC")
+    y1 = pd.Timestamp(f"{year + 1}-01-01", tz="UTC")
+    t_start = time.time()
+    m1, fund, met = load(sym, y0 - pd.DateOffset(months=1), y1 + pd.DateOffset(months=1), now)
+    m1 = m1[m1.index + pd.Timedelta(minutes=1) <= now.floor("min")]
+    d1 = daily(sym, now)
+    d1 = d1[d1.index + pd.Timedelta(days=1) <= now.floor("min")]
+    if len(m1) < 50000:
+        print("SKIP", sym, year, flush=True)
+        return
+    D = mtf.prep(m1[["open", "high", "low", "close", "volume"]])
+    w1 = d1.resample("W-MON", label="left", closed="left").agg({"open": "first", "high": "max", "low": "min", "close": "last"}).dropna()
+    DD = {}
+    for nm, df, mins in (("1D", d1, 1440), ("1W", w1, 10080)):
+        df = df[df.index < m1.index[-1]]
+        DD[nm] = {"t": (df.index + pd.Timedelta(minutes=mins)).values.astype("datetime64[m]").astype(np.int64),
+                  "h": df["high"].to_numpy(), "l": df["low"].to_numpy(), "c": df["close"].to_numpy()}
+    h1 = resample(m1[["open", "high", "low", "close", "volume"]], 60)
+    sess = session_table_crypto(h1)
+    s_start = sess["start"].values.astype("datetime64[m]").astype(np.int64)
+    bias = sess["bias"].to_numpy()
+    d15 = resample(m1[["open", "high", "low", "close", "volume"]], 15)
+    atr15 = (d15["high"] - d15["low"]).rolling(14).mean().to_numpy()
+    t15 = D["15m"]["t"]
+
+    def atr_at(t):
+        k = int(np.searchsorted(t15, t, side="right")) - 1
+        return atr15[k] if k >= 14 else None
+
+    def bias_at(t):
+        k = int(np.searchsorted(s_start, t, side="right")) - 1
+        return bias[k] if 0 <= k < len(bias) else None
+
+    a = int(y0.value // 60_000_000_000); b = int(y1.value // 60_000_000_000)
+    H, L = D["1m"]["h"], D["1m"]["l"]
+    T1 = D["1m"]["t"]
+    print("DATA", sym, year, len(m1), "days", len(d1), flush=True)
+    for use_ctx in (1, 0):
+        tr = run_engine(D, DD, atr_at, bias_at, use_ctx, a)
+        n = 0
+        for x in tr:
+            if not (a <= x["t0"] < b):
+                continue
+            n += 1
+            sg, e, R = x["sg"], x["entry"], x["R"]
+            r = sg * (x["exit"] - e) / R
+            i0 = x["k0"] + 1
+            i1 = int(np.searchsorted(T1, x["t1"], side="right"))
+            fav = ((H[i0:i1] - e) if sg == 1 else (e - L[i0:i1])) / R
+            # варіант «лише стоп або 10 днів» (без швидкого виходу) — для порівняння
+            j_end = int(np.searchsorted(T1, x["t0"] + 10 * 1440, side="right"))
+            hh, ll = H[i0:j_end], L[i0:j_end]
+            hit = np.flatnonzero((ll <= x["stop"]) if sg == 1 else (hh >= x["stop"]))
+            r_stoponly = -1.0 if len(hit) else sg * (D["1m"]["c"][min(j_end, len(T1)) - 1] - e) / R
+            print("V2", json.dumps({"sym": sym, "ctx": use_ctx, "t0": x["t0"], "t1": x["t1"], "sg": sg, "ftf": x["ftf"],
+                                    "tmin": x["tmin"], "tfs": x["tfs"], "how": x["how"], "r": round(r, 4),
+                                    "fee": round(FEE * e / R, 4), "risk%": round(R / e * 100, 4),
+                                    "obst_R": x["obst_R"], "obst_tf": x["obst_tf"],
+                                    "mfe": round(float(fav.max()), 3) if len(fav) else 0.0,
+                                    "r_stoponly": round(r_stoponly, 4)}, ensure_ascii=False), flush=True)
+        print("DONE", sym, year, "ctx", use_ctx, n, f"{time.time() - t_start:.0f}c", flush=True)
