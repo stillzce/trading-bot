@@ -39,6 +39,14 @@ def get_rows(url):
     return None
 
 
+def fl(x):
+    x = (x or "").strip().strip('"')
+    try:
+        return float(x)
+    except ValueError:
+        return float("nan")
+
+
 def months(a, b):
     m = a.to_period("M").to_timestamp().tz_localize("UTC")
     out = []
@@ -66,21 +74,22 @@ def load_coin(coin, now):
     rows = [r for p in k if p for r in p]
     if not rows:
         return None
-    h1 = pd.DataFrame([(int(r[0]), float(r[1]), float(r[2]), float(r[3]), float(r[4]), float(r[7]), float(r[10]))
+    h1 = pd.DataFrame([(int(fl(r[0])), fl(r[1]), fl(r[2]), fl(r[3]), fl(r[4]), fl(r[7]), fl(r[10]))
                        for r in rows], columns=["t", "open", "high", "low", "close", "volume", "tbq"])
     h1["t"] = pd.to_datetime(np.where(h1["t"] > 1e14, h1["t"] // 1000, h1["t"]), unit="ms", utc=True)
     h1 = h1.set_index("t").sort_index()
     h1 = h1[~h1.index.duplicated()]
     fr = [r for p in f if p for r in p]
-    fund = pd.Series([float(r[2]) for r in fr], index=pd.to_datetime([int(r[0]) for r in fr], unit="ms", utc=True)).sort_index() \
+    fund = pd.Series([fl(r[2]) for r in fr], index=pd.to_datetime([int(fl(r[0])) for r in fr], unit="ms", utc=True)).sort_index() \
         if fr else pd.Series(dtype=float)
     mr = [r for p in m if p for r in p]
     met = None
     if mr:
-        met = pd.DataFrame([(r[0], float(r[2] or "nan"), float(r[5] or "nan"), float(r[6] or "nan"), float(r[7] or "nan"))
+        met = pd.DataFrame([(r[0].strip('"'), fl(r[2]), fl(r[5]), fl(r[6]), fl(r[7]))
                             for r in mr if len(r) >= 8],
                            columns=["t", "oi", "top_ls", "ls", "taker_ls"])
-        met["t"] = pd.to_datetime(met["t"], utc=True)
+        met["t"] = pd.to_datetime(met["t"], utc=True, errors="coerce")
+        met = met.dropna(subset=["t"])
         met = met.set_index("t").sort_index()
         met = met[~met.index.duplicated()]
     return h1, fund, met, sum(1 for p in m if p), len(murls)
