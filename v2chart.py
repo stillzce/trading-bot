@@ -79,10 +79,18 @@ def run(arg):
     bias_at = lambda t: (bias[k] if 0 <= (k := int(np.searchsorted(s_start, t, side="right")) - 1) < len(bias) else None)
     tr = mtfv2.run_engine(D, DD, atr_at, bias_at, 1, int((frm + pd.Timedelta(days=20)).value // 60_000_000_000))
     ohlc = m1[["open", "high", "low", "close", "volume"]]
+    lo_t = int((min(wants) - pd.Timedelta(days=2)).value // 60_000_000_000)
+    hi_t = int((max(wants) + pd.Timedelta(days=2)).value // 60_000_000_000)
+    for p in sorted(tr, key=lambda p: p["t0"]):
+        if lo_t <= p["t0"] <= hi_t:
+            print("NEAR", sym, "LONG" if p["sg"] == 1 else "SHORT", str(ts(p["t0"]).tz_convert(KYIV))[:16], "→",
+                  str(ts(p["t1"]).tz_convert(KYIV))[:16], p["how"], "закріп", p["ftf"], "дно", p["tfs"],
+                  "r", round(p["sg"] * (p["exit"] - p["entry"]) / p["R"], 2), "старт", str(ts(p["start"]).tz_convert(KYIV))[:16],
+                  flush=True)
     for want in wants:
         tw = int(want.value // 60_000_000_000)
         x = min(tr, key=lambda p: abs(p["t0"] - tw))
-        if abs(x["t0"] - tw) > 30:
+        if abs(x["t0"] - tw) > 24 * 60:
             print("NOTFOUND", sym, want, flush=True)
             continue
         sg = x["sg"]
