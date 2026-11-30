@@ -2204,6 +2204,9 @@ def main():
         os.environ["BT7"] = "1"
         import turtleopt
         turtleopt.run(src, int(arg))
+    elif mode == "mtfbig":
+        import mtfbig
+        mtfbig.run(arg)
     elif mode == "turtlebig":
         os.environ["BT7"] = "1"
         import turtlebig
