@@ -2210,6 +2210,9 @@ def main():
     elif mode == "tradesdoc":
         import tradesdoc
         tradesdoc.run(src)
+    elif mode == "v2chart":
+        import v2chart
+        v2chart.run(arg)
     elif mode == "mtfv2":
         import mtfv2
         mtfv2.run(arg)

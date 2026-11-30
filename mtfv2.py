@@ -122,9 +122,11 @@ def run_engine(D, DD, atr_at, bias_at, use_ctx, t_from):
                     cc = c * sg
                     below = [z for z in zs if z[1] <= cc]
                     if below:
-                        p["arm"][tf] = max(below, key=lambda z: z[1])[0]
+                        zb = max(below, key=lambda z: z[1])
+                        p["arm"][tf] = zb[0]
+                        p["armt"][tf] = (t, [zb[0] * sg, zb[1] * sg])
                 if tf in p["arm"] and c * sg < p["arm"][tf]:
-                    p.update(exit=c, how=f"вихід {tf}", t1=t)
+                    p.update(exit=c, how=f"вихід {tf}", t1=t, xz=p["armt"].get(tf))
                     trades.append(p)
                     done = True
                     break
@@ -202,19 +204,22 @@ def run_engine(D, DD, atr_at, bias_at, use_ctx, t_from):
                     continue
                 obst = None
                 obst_tf = None
+                obst_z = None
                 for tfh in TFX[ti_ + 1:]:
                     for z in res(tfh):
                         if z[1] > cc:
                             d = max(0.0, z[0] - cc)
                             if obst is None or d < obst:
                                 obst, obst_tf = d, tfh
+                                obst_z = [z[0] * sg, z[1] * sg]
                 obst_R = (obst / R) if obst is not None else 99.0
                 if obst_R < OBST_R:
                     continue
                 if t >= t_from:
                     pos.append({"sg": sg, "entry": e, "stop": stop, "R": R, "t0": t, "ftf": tf, "tmin": TFS[s["tmin"]],
                                 "tfs": sorted(s["tfs"], key=TFS.index), "zone": [zsel[0] * sg, zsel[1] * sg],
-                                "obst_R": round(obst_R, 2), "obst_tf": obst_tf, "arm": {}, "k0": k})
+                                "obst_R": round(obst_R, 2), "obst_tf": obst_tf, "obst_z": obst_z, "arm": {}, "armt": {}, "k0": k,
+                                "start": s["start"], "ext": s["ext"]})
                 setup[sg] = None
                 break
     for p in pos:
