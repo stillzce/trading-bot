@@ -167,6 +167,9 @@ def run(src):
         df = pd.DataFrame(rs)
         df["t"] = pd.to_datetime(df["t"])
         df = df[df["t"] < WEEK]
+        for rr in df.to_dict("records"):
+            print("ROW", json.dumps({"rule": name, **{k: (str(v) if k == "t" else (None if isinstance(v, float) and np.isnan(v) else v)) for k, v in rr.items()}},
+                                    ensure_ascii=False, default=float), flush=True)
         tr, te = df["t"] < SPLIT, df["t"] >= SPLIT
         print("BASE", json.dumps({"rule": name, "all": st(df.R), "train": st(df.R[tr]), "test": st(df.R[te]),
                                   "with_metrics": int(df["oi_bar%"].notna().sum()) if "oi_bar%" in df else 0},
