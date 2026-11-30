@@ -153,13 +153,14 @@ def run(src, tf):
             continue
         tr = trades(P)
         A = [x[1] for x in tr if x[0] < SPLIT]; B = [x[1] for x in tr if SPLIT <= x[0] < WEEK]; C = [x[1] for x in tr if x[0] >= WEEK]
-        res.append((P, st(A), st(B), st(C), tr))
+        res.append((P, st(A), st(B), st(C)))
     nmin = {60: 300, 240: 120}[tf]
     good = [r for r in res if r[1]["n"] >= nmin and r[2]["n"] >= nmin // 2 and r[1]["PF"] >= 1.15 and r[2]["PF"] >= 1.15]
     good.sort(key=lambda r: (min(r[1]["PF"], r[2]["PF"]), r[1]["R"] + r[2]["R"]), reverse=True)
     print("GRID", json.dumps({"tf": tf, "combos": len(res), "A_pos": sum(1 for r in res if r[1]["R"] > 0 and r[1]["n"] >= nmin),
                               "robust": len(good)}), flush=True)
-    for P, a, b, c, tr in good[:10]:
+    for P, a, b, c in good[:10]:
+        tr = trades(P)
         by = {}
         for coin in Ds:
             by[coin] = round(sum(x[1] for x in tr if x[2] == coin and x[0] >= SPLIT), 1)
