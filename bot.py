@@ -2210,6 +2210,9 @@ def main():
     elif mode == "tradesdoc":
         import tradesdoc
         tradesdoc.run(src)
+    elif mode == "mtffeat":
+        import mtffeat
+        mtffeat.run(arg)
     elif mode == "mtfbig":
         import mtfbig
         mtfbig.run(arg)
