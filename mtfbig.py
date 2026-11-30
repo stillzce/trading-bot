@@ -69,11 +69,27 @@ def run(arg):
 
     tr = mtf.run_variant(D, atr_at, bias_at, 1.5, "fvg", "base", 1, "trig", "base", 0, "3m", True, "15m", True)
     a = int(y0.value // 60_000_000_000); b = int(y1.value // 60_000_000_000)
+    T1, H1_, L1_ = D["1m"]["t"], D["1m"]["h"], D["1m"]["l"]
     n = 0
     for x in tr:
         if a <= x["t0"] < b:
             n += 1
+            # шлях ціни всередині угоди: макс. плюс (MFE), мінус (MAE), чи повертались у вхід після +1R
+            i0 = int(np.searchsorted(T1, x["t0"], side="right")); i1 = int(np.searchsorted(T1, x["t1"], side="right"))
+            sg, e, R = x["sg"], x["entry"], x["R"]
+            fav = ((H1_[i0:i1] - e) if sg == 1 else (e - L1_[i0:i1])) / R
+            adv = ((e - L1_[i0:i1]) if sg == 1 else (H1_[i0:i1] - e)) / R
+            x["mfe"] = round(float(fav.max()), 3) if len(fav) else 0.0
+            x["mae"] = round(float(adv.max()), 3) if len(adv) else 0.0
+            be = None
+            hit = np.flatnonzero(fav >= 1.0)
+            if len(hit):
+                back = np.flatnonzero(adv[hit[0] + 1:] >= 0.0)
+                be = bool(len(back))
+            x["back_to_entry_after_1R"] = be
             print("TR", json.dumps({"sym": sym, "t0": x["t0"], "t1": x.get("t1"), "sg": x["sg"], "base": x["base"],
                                     "ftf": x["ftf"], "r": round(x["r"], 4), "rf": round(x["r"] - FEE * x["entry"] / x["R"], 4),
-                                    "how": x["how"], "risk%": round(x["R"] / x["entry"] * 100, 4)}), flush=True)
+                                    "how": x["how"], "risk%": round(x["R"] / x["entry"] * 100, 4),
+                                    "mfe": x["mfe"], "mae": x["mae"], "be1": x["back_to_entry_after_1R"],
+                                    "fee": round(FEE * x["entry"] / x["R"], 4)}), flush=True)
     print("DONE", sym, year, "угод", n, f"{time.time() - t_start:.0f} c", flush=True)
