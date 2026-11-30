@@ -216,6 +216,11 @@ def run(src):
                 ctf = chart(m1, r, rp, png)
             except Exception as e:
                 print("chart err", e, flush=True); ctf = None
+            if ctf:
+                import base64
+                b64 = base64.b64encode(png.read_bytes()).decode()
+                for ci in range(0, len(b64), 6000):
+                    print("PNG", png.name, ci // 6000, b64[ci:ci + 6000], flush=True)
             print("REAL", json.dumps({"sym": sym, "side": r["side"], "status": r["status"],
                                       "t0k": str(r["_t0"].tz_convert(KYIV))[:16], "t1k": str(r["_t1"].tz_convert(KYIV))[:16],
                                       "entry": r["entry"], "stop": r["stop0"], "R": r["R"], "risk%": round(r["R"] / r["entry"] * 100, 3),
