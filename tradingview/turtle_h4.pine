@@ -1,0 +1,213 @@
+//@version=6
+// ─────────────────────────────────────────────────────────────────────────────
+// Turtle H4 — пробій каналу з фільтрами якості (версія після перевірки на 28 активах, 2020–2026)
+//
+// Логіка за замовчуванням (те, що пройшло перевірку):
+//   • Вхід: свічка ЗАКРИЛАСЬ вище максимуму останніх 55 свічок (лонг) / нижче мінімуму (шорт).
+//     Ордер — по відкриттю наступної свічки.
+//   • Фільтри: тіло свічки пробою ≥ 1 ATR, об'єм ≥ 1.5× середнього за 20 свічок,
+//     свічка відкрилась у 07:00–20:00 UTC (Лондон/Нью-Йорк), ціна з того ж боку від EMA200, що й угода,
+//     денний контекст ПРОТИЛЕЖНИЙ угоді (лонг — коли день BEAR, шорт — коли день BULL).
+//   • Стоп 1.5 ATR від входу, тейк 2R. Комісія 0.05% за сторону (вкладка «Властивості»).
+//   • Розмір позиції: ризик % від капіталу на угоду.
+// Таймфрейм — H4 (працює на будь-якому, але перевірено саме H4). Денний контекст рахується
+// по добі UTC (00:00–24:00), як у бота.
+// ─────────────────────────────────────────────────────────────────────────────
+strategy("Turtle H4 — пробій з фільтрами", overlay = true, initial_capital = 10000,
+     commission_type = strategy.commission.percent, commission_value = 0.05,
+     pyramiding = 0, process_orders_on_close = false, margin_long = 0, margin_short = 0,
+     max_bars_back = 500)
+
+// ── 1. Вхід ──────────────────────────────────────────────────────────────────
+G1 = "1. Вхід"
+enLen   = input.int(55, "Канал входу, свічок", minval = 5, group = G1,
+     tooltip = "Пробій = закриття вище максимуму (нижче мінімуму) стількох попередніх свічок")
+dirMode = input.string("Обидва", "Напрямок", options = ["Обидва", "Лише лонги", "Лише шорти"], group = G1)
+
+// ── 2. Ризик і вихід ─────────────────────────────────────────────────────────
+G2 = "2. Ризик і вихід"
+atrLen   = input.int(20, "ATR, період (EMA від True Range)", minval = 2, group = G2)
+slMult   = input.float(1.5, "Стоп, ATR від входу", minval = 0.1, step = 0.1, group = G2)
+exitMode = input.string("Тейк", "Вихід", options = ["Тейк", "Канал", "½ на тейку, далі БУ + канал"], group = G2,
+     tooltip = "Тейк — фіксований тейк у R (перевірений варіант).\nКанал — вихід, коли ціна закрилась за протилежним каналом виходу.\n½ — половина на тейку, стоп решти в беззбиток, вихід решти по каналу")
+tpR      = input.float(2.0, "Тейк, R", minval = 0.5, step = 0.5, group = G2)
+exLen    = input.int(10, "Канал виходу, свічок (для режимів з каналом)", minval = 2, group = G2)
+riskPct  = input.float(1.0, "Ризик на угоду, % капіталу", minval = 0.05, step = 0.05, group = G2)
+
+// ── 3. Фільтри ───────────────────────────────────────────────────────────────
+G3 = "3. Фільтри якості пробою"
+useBody  = input.bool(true, "Сильна свічка пробою", inline = "b", group = G3)
+bodyMin  = input.float(1.0, "тіло ≥ ATR ×", step = 0.1, inline = "b", group = G3)
+useVol   = input.bool(true, "Об'єм свічки пробою", inline = "v", group = G3)
+volMult  = input.float(1.5, "≥ середнього ×", step = 0.1, inline = "v", group = G3)
+useSess  = input.bool(true, "Лише сесія", inline = "s", group = G3)
+sessFrom = input.int(7, "з (год UTC)", minval = 0, maxval = 23, inline = "s", group = G3)
+sessTo   = input.int(20, "до", minval = 0, maxval = 24, inline = "s", group = G3)
+trendMode = input.string("За трендом", "Фільтр EMA", options = ["Вимк", "За трендом", "Проти тренду"], inline = "e", group = G3)
+emaLen   = input.int(200, "EMA", minval = 2, inline = "e", group = G3)
+
+// ── 4. Денний контекст ───────────────────────────────────────────────────────
+G4 = "4. Денний контекст (доба UTC)"
+ctxMode = input.string("Проти контексту", "Контекст", options = ["Вимк", "За контекстом", "Проти контексту"], group = G4,
+     tooltip = "BULL: вчора закрились вище PDH або зняли PDL і повернулись.\nBEAR: закрились нижче PDL або зняли PDH і повернулись.\nЯкщо вчора нейтрально — шукаємо назад до N днів.\n«Проти контексту»: лонги тільки в BEAR-день, шорти тільки в BULL-день")
+ctxBack = input.int(5, "Шукати контекст назад, днів", minval = 1, maxval = 10, group = G4)
+
+// ── 5. Відображення ──────────────────────────────────────────────────────────
+G5 = "5. Відображення"
+showCh    = input.bool(true, "Канал входу", group = G5)
+showEma   = input.bool(true, "EMA", group = G5)
+showCtxBg = input.bool(true, "Фон денного контексту", group = G5)
+showTbl   = input.bool(true, "Таблиця результатів у R", group = G5)
+
+// ── Розрахунки ───────────────────────────────────────────────────────────────
+atr  = ta.ema(ta.tr(true), atrLen)
+hiEn = ta.highest(high, enLen)[1]
+loEn = ta.lowest(low, enLen)[1]
+exLo = ta.lowest(low, exLen)[1]
+exHi = ta.highest(high, exLen)[1]
+ema  = ta.ema(close, emaLen)
+vr   = volume / ta.sma(volume, 20)[1]
+hr   = hour(time, "UTC")
+inSess = sessFrom < sessTo ? (hr >= sessFrom and hr < sessTo) : (hr >= sessFrom or hr < sessTo)
+
+// Контекст однієї денної свічки y відносно попередньої p: 1 = BULL, -1 = BEAR, 0 = нейтрально
+biasOf(float yh, float yl, float yc, float ph, float pl) =>
+    int r = 0
+    if yc > ph
+        r := 1
+    else if yc < pl
+        r := -1
+    else if yh > ph and yl < pl
+        r := 0
+    else if yh > ph
+        r := -1
+    else if yl < pl
+        r := 1
+    r
+
+dailyBias(int back) =>
+    int b = biasOf(high[1], low[1], close[1], high[2], low[2])
+    if b == 0 and back >= 2
+        for k = 2 to back
+            int bb = biasOf(high[k], low[k], close[k], high[k + 1], low[k + 1])
+            if bb != 0
+                b := bb
+                break
+    b
+
+// лише завершені дні ([1] і далі) → lookahead_on не перемальовує
+ctx = request.security(syminfo.tickerid, "D", dailyBias(ctxBack), lookahead = barmerge.lookahead_on)
+
+// ── Сигнали ──────────────────────────────────────────────────────────────────
+okDirL = dirMode != "Лише шорти"
+okDirS = dirMode != "Лише лонги"
+bodyL  = not useBody or (close - open) >= bodyMin * atr
+bodyS  = not useBody or (open - close) >= bodyMin * atr
+volOk  = not useVol or vr >= volMult
+sessOk = not useSess or inSess
+trL    = trendMode == "Вимк" or (trendMode == "За трендом" ? close > ema : close < ema)
+trS    = trendMode == "Вимк" or (trendMode == "За трендом" ? close < ema : close > ema)
+ctxL   = ctxMode == "Вимк" or (ctxMode == "За контекстом" ? ctx == 1 : ctx == -1)
+ctxS   = ctxMode == "Вимк" or (ctxMode == "За контекстом" ? ctx == -1 : ctx == 1)
+
+flat  = strategy.position_size == 0
+goL   = flat and okDirL and close >= hiEn and bodyL and volOk and sessOk and trL and ctxL
+goS   = flat and okDirS and close <= loEn and bodyS and volOk and sessOk and trS and ctxS and not goL
+
+var float riskDist = na
+var float fullQty  = na
+var riskByEntry = map.new<int, float>()   // bar_index входу → ризик у грошах на всю позицію
+
+if goL or goS
+    riskDist := slMult * atr
+    fullQty  := strategy.equity * riskPct / 100 / riskDist
+    rt = riskDist / syminfo.mintick
+    id = goL ? "L" : "S"
+    strategy.entry(id, goL ? strategy.long : strategy.short, qty = fullQty, comment = goL ? "лонг" : "шорт")
+    if exitMode == "Тейк"
+        strategy.exit(id + "-x", id, loss = rt, profit = tpR * rt, comment_loss = "стоп", comment_profit = "тейк")
+    else if exitMode == "Канал"
+        strategy.exit(id + "-x", id, loss = rt, comment_loss = "стоп")
+    else
+        strategy.exit(id + "-tp", id, qty_percent = 50, loss = rt, profit = tpR * rt, comment_loss = "стоп", comment_profit = "½ тейк")
+        strategy.exit(id + "-rest", id, loss = rt, comment_loss = "стоп")
+    riskByEntry.put(bar_index + 1, riskDist * fullQty)
+    alert((goL ? "ЛОНГ " : "ШОРТ ") + syminfo.ticker + " — пробій " + str.tostring(enLen) + ", стоп " +
+         str.tostring(slMult) + " ATR = " + str.tostring(riskDist, format.mintick), alert.freq_once_per_bar_close)
+
+// вихід по каналу виходу (режими «Канал» і «½»), по закриттю → виконання на відкритті наступної
+if exitMode != "Тейк"
+    if strategy.position_size > 0 and close <= exLo
+        strategy.close("L", comment = "канал")
+    if strategy.position_size < 0 and close >= exHi
+        strategy.close("S", comment = "канал")
+
+// режим «½»: після часткового тейку стоп решти — у беззбиток
+if exitMode == "½ на тейку, далі БУ + канал" and not na(fullQty)
+    if strategy.position_size > 0 and strategy.position_size < fullQty * 0.75
+        strategy.exit("L-rest", "L", stop = strategy.position_avg_price, comment_loss = "БУ")
+    if strategy.position_size < 0 and -strategy.position_size < fullQty * 0.75
+        strategy.exit("S-rest", "S", stop = strategy.position_avg_price, comment_loss = "БУ")
+
+// ── Малювання ────────────────────────────────────────────────────────────────
+plot(showCh ? hiEn : na, "Канал входу ↑", color.new(color.teal, 30), 1)
+plot(showCh ? loEn : na, "Канал входу ↓", color.new(color.orange, 30), 1)
+plot(showEma ? ema : na, "EMA", color.new(color.gray, 20), 2)
+bgcolor(showCtxBg ? (ctx == 1 ? color.new(color.green, 92) : ctx == -1 ? color.new(color.red, 92) : na) : na, title = "Денний контекст")
+plotshape(goL, "Сигнал лонг", shape.triangleup, location.belowbar, color.new(color.green, 0), size = size.small)
+plotshape(goS, "Сигнал шорт", shape.triangledown, location.abovebar, color.new(color.red, 0), size = size.small)
+inPos = strategy.position_size != 0
+sgn = strategy.position_size > 0 ? 1 : -1
+stopLvl = inPos ? strategy.position_avg_price - sgn * riskDist : na
+tpLvl   = inPos and exitMode != "Канал" ? strategy.position_avg_price + sgn * tpR * riskDist : na
+plot(stopLvl, "Стоп", color.red, 2, plot.style_linebr)
+plot(tpLvl, "Тейк", color.green, 2, plot.style_linebr)
+
+// ── Статистика в R (кожна позиція окремо, частини складаються) ────────────────
+var posR = map.new<int, float>()
+var int seen = 0
+var float cumR = 0.0
+var float peakR = 0.0
+var float maxDD = 0.0
+if strategy.closedtrades > seen
+    for i = seen to strategy.closedtrades - 1
+        eb = strategy.closedtrades.entry_bar_index(i)
+        rm = riskByEntry.contains(eb) ? riskByEntry.get(eb) : na
+        if not na(rm) and rm > 0
+            r = strategy.closedtrades.profit(i) / rm
+            posR.put(eb, (posR.contains(eb) ? posR.get(eb) : 0.0) + r)
+            cumR += r
+            peakR := math.max(peakR, cumR)
+            maxDD := math.max(maxDD, peakR - cumR)
+    seen := strategy.closedtrades
+
+if showTbl and barstate.islast
+    var table t = table.new(position.top_right, 2, 8, bgcolor = color.new(color.black, 15), border_width = 1)
+    vals = posR.values()
+    n = vals.size()
+    wins = 0
+    gp = 0.0
+    gl = 0.0
+    for v in vals
+        if v > 0
+            wins += 1
+            gp += v
+        else
+            gl -= v
+    ctxTxt = ctx == 1 ? "BULL" : ctx == -1 ? "BEAR" : "нейтрально"
+    table.cell(t, 0, 0, "Контекст дня", text_color = color.white)
+    table.cell(t, 1, 0, ctxTxt, text_color = ctx == 1 ? color.lime : ctx == -1 ? color.red : color.silver)
+    table.cell(t, 0, 1, "Угод", text_color = color.white)
+    table.cell(t, 1, 1, str.tostring(n), text_color = color.white)
+    table.cell(t, 0, 2, "Вінрейт", text_color = color.white)
+    table.cell(t, 1, 2, n > 0 ? str.tostring(100.0 * wins / n, "#") + "%" : "—", text_color = color.white)
+    table.cell(t, 0, 3, "Сума, R", text_color = color.white)
+    table.cell(t, 1, 3, str.tostring(cumR, "#.#"), text_color = cumR >= 0 ? color.lime : color.red)
+    table.cell(t, 0, 4, "Середня угода, R", text_color = color.white)
+    table.cell(t, 1, 4, n > 0 ? str.tostring(cumR / n, "#.##") : "—", text_color = color.white)
+    table.cell(t, 0, 5, "Профіт-фактор", text_color = color.white)
+    table.cell(t, 1, 5, gl > 0 ? str.tostring(gp / gl, "#.##") : "—", text_color = color.white)
+    table.cell(t, 0, 6, "Макс. просадка, R", text_color = color.white)
+    table.cell(t, 1, 6, str.tostring(maxDD, "#.#"), text_color = color.orange)
+    table.cell(t, 0, 7, "Ризик/угоду", text_color = color.white)
+    table.cell(t, 1, 7, str.tostring(riskPct) + "%", text_color = color.white)
