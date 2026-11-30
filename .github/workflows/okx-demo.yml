@@ -63,6 +63,14 @@ jobs:
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then MODE="${{ inputs.mode }}"; fi
           python bot.py "$MODE"
 
+      - name: Графіки для розбору
+        if: always() && inputs.mode == 'tradesdoc'
+        uses: actions/upload-artifact@v4
+        with:
+          name: tradesdoc
+          path: out/
+          if-no-files-found: ignore
+
       # стан зберігає лише робочий цикл, щоб разова перевірка не затерла відкриті угоди
       - name: Зберегти стан
         if: always() && (github.event_name == 'schedule' || inputs.mode == 'loop' || inputs.mode == 'once')
