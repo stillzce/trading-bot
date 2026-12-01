@@ -2029,7 +2029,9 @@ def run_loop_always(src):
         today = now.strftime("%Y-%m-%d")
         # день контексту: для крипти — доба UTC (нова денна свічка о 02:00 Київ), інакше — київська
         ctx_day = datetime.now(timezone.utc).strftime("%Y-%m-%d") if CRYPTO_ONLY else today
-        if day != ctx_day:  # нова доба (або старт) — перерахувати контекст
+        if day != ctx_day and MODEL == "v2":  # v2 не використовує денний контекст — ранкове повідомлення не шлемо
+            day = ctx_day
+        elif day != ctx_day:  # нова доба (або старт) — перерахувати контекст
             ctx, errors = build_contexts(cache)
             day = ctx_day
             if state.get("morning") != ctx_day or state.get("morning_v") != 2:  # v2: доба UTC для крипти
