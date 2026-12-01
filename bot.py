@@ -60,7 +60,7 @@ ALLOW_ADD = env("ALLOW_ADD", "1" if OKX_DEMO else "0") == "1"
 CTX_ENTRY = env("CTX_ENTRY", "fvg" if OKX_DEMO else "wt")
 # Модель сигналів: "mtf" — мультитаймфреймова (дно на будь-якому ТФ → закріп за FVG від ТФ тригера вгору →
 # вихід на реверсі з базою ≥ бази входу); "classic" — по одному ТФ, як раніше
-MODEL = env("MODEL", "mtf" if OKX_DEMO else "classic")
+MODEL = env("MODEL", "v2" if OKX_DEMO else "classic")
 MTF_MIN_BASE = env("MTF_MIN_BASE", "3m")   # дно має підтвердитись щонайменше на цьому ТФ
 MTF_RELAX_TF = env("MTF_RELAX_TF", "15m")  # …або закріп за FVG щонайменше цього ТФ (тоді досить дна на M1)
 MTF_FRESH = env("MTF_FRESH", "1") == "1"   # новий екстремум — новий сетап (для входів)
@@ -1597,14 +1597,213 @@ def mtf_cycle(cache, ctx, state, first=False, live_from=None):
                 _close_trade(state, tr, r, "час", pd.Timestamp.now(tz="UTC"))
 
 
+
+# ============================================================================ MTF v2 (жива торгівля)
+# Той самий рушій, що в бектесті (mtfv2.engine_gen): фільтр старших ТФ увімкнено, денний контекст вимкнено.
+V2 = {}  # sym -> {"m1": df, "D": dict, "DD": dict, "gen": генератор, "st": стан, "dday": доба UTC денних свічок}
+V2_KEEP_DAYS = 30
+
+
+def _v2_store(sym):
+    return STATE_FILE.parent / f"v2m1_{sym}.pkl"
+
+
+def _v2_daily(sym):
+    src = OkxSource.__new__(OkxSource)  # без повторного запиту списку інструментів
+    src.s, src.ids = requests.Session(), {}
+    src.BAR = dict(OkxSource.BAR, **{"1Dutc": "1Dutc"})
+    inst = OkxSource.CANDIDATES.get(sym, [sym.replace("USDT", "-USDT-SWAP")])[0]
+    src.ids[sym] = inst
+    d = src.bars(sym, "1Dutc", pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=420))
+    return d[d.index + pd.Timedelta(days=1) <= pd.Timestamp.now(tz="UTC")]
+
+
+def _v2_dd(d1, last_t):
+    import numpy as _np
+    w1 = d1.resample("W-MON", label="left", closed="left").agg(
+        {"open": "first", "high": "max", "low": "min", "close": "last"}).dropna()
+    out = {}
+    for nm, df, mins in (("1D", d1, 1440), ("1W", w1, 10080)):
+        df = df[df.index + pd.Timedelta(minutes=mins) <= last_t]
+        out[nm] = {"t": (df.index + pd.Timedelta(minutes=mins)).values.astype("datetime64[m]").astype(_np.int64),
+                   "h": df["high"].to_numpy(), "l": df["low"].to_numpy(), "c": df["close"].to_numpy()}
+    return out
+
+
+def _v2_m1(src, sym, old):
+    now = pd.Timestamp.now(tz="UTC")
+    if old is None or old.empty:
+        df = src.bars(sym, "1m", now - pd.Timedelta(days=V2_KEEP_DAYS))
+    else:
+        new = src.bars(sym, "1m", old.index[-3])
+        df = pd.concat([old[old.index < new.index[0]], new]) if len(new) else old
+    df = df[~df.index.duplicated(keep="last")].sort_index()
+    return df[df.index + pd.Timedelta(minutes=1) <= now.floor("min")]
+
+
+def _v2_key(x):
+    return f"{x['sg']}:{int(x['t0'])}"
+
+
+def v2_cycle(src, state):
+    import mtf
+    import mtfv2
+    now_min = int(pd.Timestamp.now(tz="UTC").value // 60_000_000_000)
+    live_from = state.setdefault("v2_live_from", now_min)
+    seen = state.setdefault("v2_seen", {})
+    for sym in SYMBOLS:
+        v = V2.get(sym)
+        try:
+            if v is None:
+                old = None
+                try:
+                    old = pd.read_pickle(_v2_store(sym))
+                    old = old[old.index >= pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=V2_KEEP_DAYS)]
+                except Exception:
+                    pass
+                m1 = _v2_m1(src, sym, old)
+                v = V2[sym] = {"m1": m1, "D": {}, "DD": {}, "gen": None, "d1": None, "dday": None}
+            else:
+                v["m1"] = _v2_m1(src, sym, v["m1"])
+            m1 = v["m1"]
+            if len(m1) < 3000:
+                print(f"V2 {sym}: замало хвилинок ({len(m1)})")
+                continue
+            dday = pd.Timestamp.now(tz="UTC").strftime("%Y-%m-%d")
+            if v["dday"] != dday:
+                v["d1"], v["dday"] = _v2_daily(sym), dday
+                try:
+                    _v2_store(sym).parent.mkdir(parents=True, exist_ok=True)
+                    m1.to_pickle(_v2_store(sym))
+                except Exception as e:
+                    print(f"V2 {sym}: збереження хвилинок: {e}")
+        except Exception as e:
+            print(f"V2 {sym}: дані: {e}")
+            continue
+        ohlc = m1[["open", "high", "low", "close", "volume"]]
+        D2 = mtf.prep(ohlc)
+        last_t = m1.index[-1] + pd.Timedelta(minutes=1)
+        DD2 = _v2_dd(v["d1"], last_t)
+        v["D"].clear(); v["D"].update(D2)
+        v["DD"].clear(); v["DD"].update(DD2)
+        D = v["D"]
+        if v["gen"] is None:
+            def atr_at(t, v=v):
+                a = v["atr"]
+                k = int(np.searchsorted(a[0], t, side="right")) - 1
+                return float(a[1][k]) if k >= 14 and not np.isnan(a[1][k]) else None
+            v["atr_at"] = atr_at
+        d15 = ohlc.resample("15min", label="left", closed="left").agg(
+            {"open": "first", "high": "max", "low": "min", "close": "last"}).dropna()
+        v["atr"] = ((d15.index + pd.Timedelta(minutes=15)).values.astype("datetime64[m]").astype(np.int64),
+                    (d15["high"] - d15["low"]).rolling(14).mean().to_numpy())
+        v["ohlc"] = ohlc
+        if v["gen"] is None:
+            v["gen"] = mtfv2.engine_gen(v["D"], v["DD"], v["atr_at"], lambda t: None, 0, 0, 1, 0)
+        st = next(v["gen"])
+        allx = st["trades"] + st["pos"]
+        by_key = {_v2_key(x): x for x in allx}
+        mine = [t for t in state.get("trades", []) if t.get("v2") and t["sym"] == sym]
+        # 1) нові входи (лише свіжі, від моменту запуску системи)
+        for x in st["pos"]:
+            key = _v2_key(x)
+            if key in seen.get(sym, []) or x["t0"] < live_from:
+                continue
+            seen.setdefault(sym, []).append(key)
+            seen[sym] = seen[sym][-300:]
+            if x["t0"] < now_min - 5:
+                print(f"V2 {sym}: пропущено запізнілий вхід {key}")
+                continue
+            _v2_open(state, sym, x, ohlc)
+        # 2) супровід відкритих
+        for t in mine:
+            x = by_key.get(t["v2key"])
+            if TRADER is not None and t.get("okx") and not t["okx"].get("closed"):
+                try:
+                    xpx = TRADER.check_stop(state, t)
+                except Exception as e:
+                    print(f"OKX перевірка стопу {sym}: {e}")
+                    xpx = None
+                if xpx is not None:
+                    send_text(f"🛑 {sym} {t['side']} (вхід {t['t_open']}): стоп на біржі @{fmt(xpx)} — −1.0R", t["mid"])
+                    _close_trade(state, t, -1.0, "стоп (біржа)", pd.Timestamp.now(tz="UTC"))
+                    continue
+            if x is not None and x.get("how"):
+                _v2_close(state, t, x, ohlc)
+            elif x is None and now_min - t["t_min"] > 10 * 24 * 60:
+                px = float(m1["close"].iloc[-1])
+                r = (1 if t["side"] == "LONG" else -1) * (px - t["entry"]) / t["R"]
+                send_text(f"⌛ {sym} {t['side']} (вхід {t['t_open']}): 10 днів — закриваю, {r:+.1f}R", t["mid"])
+                _close_trade(state, t, r, "час", pd.Timestamp.now(tz="UTC"))
+
+
+def _v2_pngs(fn, ohlc, sym, x):
+    try:
+        import v2chart
+        return getattr(v2chart, fn)(ohlc, sym, x)
+    except Exception as e:
+        print(f"V2 графік {sym}: {e}")
+        return None
+
+
+def _v2_open(state, sym, x, ohlc):
+    sg = x["sg"]
+    side = "LONG" if sg == 1 else "SHORT"
+    icon = "🟢" if sg == 1 else "🔴"
+    ts = pd.Timestamp(int(x["t0"]) * 60_000_000_000, tz="UTC")
+    st_k = pd.Timestamp(int(x["start"]) * 60_000_000_000, tz="UTC").tz_convert(LOCAL_TZ)
+    tfs = " · ".join(TF_LABEL[f] for f in x["tfs"])
+    z = sorted(x["zone"])
+    ob = (f"FVG {TF_LABEL.get(x['obst_tf'], x['obst_tf'])} {fmt(min(x['obst_z']))}–{fmt(max(x['obst_z']))} "
+          f"({x['obst_R']}R)") if x.get("obst_z") else "немає"
+    txt = (f"🧭 <b>MTF v2</b> · {icon} <b>{side} · {sym}</b>\n"
+           f"{'Дно' if sg == 1 else 'Вершина'} WT з {st_k:%d.%m %H:%M}: {tfs} · екстремум {fmt(x['ext'])}\n"
+           f"Закріп: {TF_LABEL[x['ftf']]} закрилась {'вище' if sg == 1 else 'нижче'} FVG {TF_LABEL[x['ftf']]} "
+           f"{fmt(z[0])}–{fmt(z[1])}\n"
+           f"Старші ТФ (H4…W): не проти нас ✅\n"
+           f"Перешкода: {ob}\n"
+           f"📐 Вхід {fmt(x['entry'])} · Стоп {fmt(x['stop'])} · 1R = {x['R'] / x['entry'] * 100:.2f}%\n"
+           f"Вихід: WT будь-якого ТФ дійшов до {'вершини' if sg == 1 else 'дна'} → закриття того ТФ за найближчим FVG; "
+           f"або стоп; або 10 днів")
+    png = _v2_pngs("entry_png", ohlc, sym, x)
+    mid = send_photo(png, txt) if png else send_text(txt)
+    open_trade(state, sym, side, x["ftf"], x["entry"], x["stop"], ts, mid, "🧭")
+    t = state["trades"][-1]
+    t.update(v2=True, v2key=_v2_key(x), t_min=int(x["t0"]))
+
+
+def _v2_close(state, t, x, ohlc):
+    sg = x["sg"]
+    r = float(sg * (x["exit"] - x["entry"]) / x["R"])
+    when = pd.Timestamp(int(x["t1"]) * 60_000_000_000, tz="UTC")
+    how = x["how"]
+    if how.startswith("вихід"):
+        etf = how.split()[-1]
+        zt = x.get("xz")
+        ztxt = f" FVG {fmt(min(zt[1]))}–{fmt(max(zt[1]))}" if zt else ""
+        why = (f"WT {TF_LABEL[etf]} був на {'вершині' if sg == 1 else 'дні'} → закриття {TF_LABEL[etf]} "
+               f"{'нижче' if sg == 1 else 'вище'}{ztxt}")
+        icon = "🏁"
+    elif how == "стоп":
+        why, icon = "стоп", "🛑"
+    else:
+        why, icon = how, "⌛"
+    txt = f"{icon} {t['sym']} {t['side']} (вхід {t['t_open']}): {why} @{fmt(x['exit'])} — {r:+.2f}R"
+    png = _v2_pngs("exit_png", ohlc, t["sym"], x) if how.startswith("вихід") else None
+    if png:
+        send_photo(png, txt, t["mid"])
+    else:
+        send_text(txt, t["mid"])
+    _close_trade(state, t, r, how, when)
+
 def manage_trades(cache, ctx, state, first=False):
     """Віртуальний супровід кожної угоди: +1R, ½ на протилежному сигналі свого ТФ (далі стоп у БУ),
     решта — на протилежному сигналі старшого ТФ; стоп. Пише відповіддю на повідомлення сигналу."""
     now = pd.Timestamp.now(tz="UTC")
     minute_idx = int(now.timestamp() // 60)
     for t in list(state.get("trades", [])):
-        if t.get("mtf"):
-            continue  # угоди мультитаймфреймової моделі веде mtf_cycle
+        if t.get("mtf") or t.get("v2"):
+            continue  # угоди мультитаймфреймової моделі веде mtf_cycle / v2_cycle
         sym, side = t["sym"], t["side"]
         send_text = (lambda *a, **k: None) if t.get("silent") else globals()["send_text"]
         c = ctx.get(sym)
@@ -1838,7 +2037,14 @@ def run_loop_always(src):
                 send_morning(ctx, errors, getattr(src, "note", ""))
                 state["morning"] = ctx_day
                 save_state(state)
-        if MODEL == "mtf":
+        if MODEL == "v2":
+            try:
+                v2_cycle(src, state)
+            except Exception as e:
+                import traceback
+                traceback.print_exc()
+                print(f"Помилка V2: {e}")
+        elif MODEL == "mtf":
             try:
                 mtf_cycle(cache, ctx, state, first)
             except Exception as e:
@@ -1851,7 +2057,7 @@ def run_loop_always(src):
             except Exception as e:
                 print(f"Помилка циклу: {e}")
         try:
-            if MODEL != "mtf":
+            if MODEL not in ("mtf", "v2"):
                 manage_trades(cache, ctx, state, first)
             check_warnings(state)
             if now >= local_dt(summary_at, now) and state.get("summary") != today:

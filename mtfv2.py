@@ -95,6 +95,18 @@ GATE_TFS = ["4H", "6H", "8H", "12H", "1D", "1W"]
 
 def run_engine(D, DD, atr_at, bias_at, use_ctx, t_from, gate=0, opp=0):
     """D — ТФ M1…H12 (mtf.prep), DD — {'1D':…, '1W':…} масиви t,h,l,c. Повертає входи з результатами."""
+    st = next(engine_gen(D, DD, atr_at, bias_at, use_ctx, t_from, gate, opp))
+    a1 = D["1m"]
+    trades = st["trades"]
+    for p in st["pos"]:
+        p.update(exit=a1["c"][-1], how="відкрита", t1=int(a1["t"][-1]))
+        trades.append(p)
+    return trades
+
+
+def engine_gen(D, DD, atr_at, bias_at, use_ctx, t_from, gate=0, opp=0):
+    """Той самий рушій, але покроковий (для живої торгівлі): обробляє всі наявні хвилинки і віддає стан
+    {'pos','trades'}; коли викликаючий оновив D/DD (D.update(...)) — next() продовжує з наступної хвилинки."""
     books = {tf: Book() for tf in TFX}
     ti = {tf: 0 for tf in TFX}
     src = {**{tf: D[tf] for tf in TFS}, **DD}
@@ -104,7 +116,15 @@ def run_engine(D, DD, atr_at, bias_at, use_ctx, t_from, gate=0, opp=0):
     pos = []
     trades = []
     dday, dh, dl = None, None, None
-    for k in range(len(a1["t"])):
+    k = -1
+    while True:
+        k += 1
+        if k >= len(a1["t"]):
+            yield {"pos": pos, "trades": trades, "k": k}
+            src = {**{tf: D[tf] for tf in TFS}, **DD}
+            a1 = D["1m"]
+            k -= 1
+            continue
         t = int(a1["t"][k])
         hi1, lo1 = a1["h"][k], a1["l"][k]
         dk = (t - 1) // 1440  # поточна (незакрита) денна свічка, UTC
@@ -269,10 +289,6 @@ def run_engine(D, DD, atr_at, bias_at, use_ctx, t_from, gate=0, opp=0):
                                 "start": s["start"], "ext": s["ext"]})
                 setup[sg] = None
                 break
-    for p in pos:
-        p.update(exit=a1["c"][-1], how="відкрита", t1=int(a1["t"][-1]))
-        trades.append(p)
-    return trades
 
 
 def run(arg):

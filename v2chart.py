@@ -52,6 +52,60 @@ def candles(ax, ax2, d, w, title, marks, bands, lines):
     ax.set_title(title, color=fg, fontsize=10, loc="left")
 
 
+
+def _png(fig):
+    buf = io.BytesIO(); fig.savefig(buf, dpi=100, bbox_inches="tight", facecolor="#131722"); plt.close(fig)
+    return buf.getvalue()
+
+
+def entry_png(ohlc, sym, x):
+    """Графік входу: ТФ закріпу (або старший, якщо довго), від старту сетапу до виходу (або до входу, якщо ще відкрита)."""
+    sg = x["sg"]; side = "LONG" if sg == 1 else "SHORT"
+    tf = x["ftf"]; mins = mtf.MIN[tf]
+    t_a, t_b = ts(x["start"]), ts(x.get("t1") or x["t0"])
+    span = (t_b - t_a).total_seconds() / 60
+    while span / mins > 120 and tf != "12H":
+        tf = mtf.TFS[mtf.TFS.index(tf) + 1]; mins = mtf.MIN[tf]
+    dd = ohlc if tf == "1m" else resample(ohlc, mins)
+    w, _ = bot.wavetrend(dd)
+    d = dd[(dd.index >= t_a - pd.Timedelta(minutes=30 * mins)) & (dd.index <= t_b + pd.Timedelta(minutes=12 * mins))]
+    bands = [(min(x["zone"]), max(x["zone"]), "#f9a825", f"зона закріпу FVG {LAB[x['ftf']]}")]
+    if x.get("obst_z"):
+        bands.append((min(x["obst_z"]), max(x["obst_z"]), "#ef5350", f"перешкода FVG {LAB.get(x['obst_tf'], x['obst_tf'])} ({x['obst_R']}R)"))
+    lines = [(x["entry"], "вхід", "#2962ff", "-"), (x["stop"], "стоп", "#ef5350", "--"), (x["ext"], "екстремум", "#d1d4dc", ":")]
+    marks = [(t_a, (d["low"].min() if sg == 1 else d["high"].max()), "старт сетапу", "#d1d4dc"),
+             (ts(x["t0"]), x["entry"], "вхід", "#2962ff")]
+    if x.get("t1") and x.get("exit") is not None:
+        marks.append((t_b, x["exit"], "вихід", "#ffb74d"))
+    t0k = str(ts(x["t0"]).tz_convert(KYIV))[:16]
+    fig, (ax, ax2) = plt.subplots(2, 1, figsize=(10, 6.2), sharex=True, gridspec_kw=dict(height_ratios=[3, 1], hspace=0.04), facecolor="#131722")
+    candles(ax, ax2, d, w, f"{sym} · {side} · v2 · вхід {t0k} (Київ) · закріп {LAB[x['ftf']]} · графік {LAB[tf]}", marks, bands, lines)
+    ax2.set_ylabel(f"WT {LAB[tf]}", color="#d1d4dc", fontsize=8)
+    return _png(fig)
+
+
+def exit_png(ohlc, sym, x):
+    """Графік виходу на ТФ виходу: зона FVG, за якою вийшли."""
+    xz = x.get("xz")
+    if not xz or not x.get("t1"):
+        return None
+    sg = x["sg"]
+    t_b = ts(x["t1"])
+    etf = x["how"].split()[-1] if x["how"].startswith("вихід") else "1m"
+    em = mtf.MIN.get(etf, 1)
+    dd2 = ohlc if etf == "1m" else resample(ohlc, em)
+    w2, _ = bot.wavetrend(dd2)
+    d2 = dd2[(dd2.index >= ts(x["t0"]) - pd.Timedelta(minutes=40 * em)) & (dd2.index <= t_b + pd.Timedelta(minutes=25 * em))]
+    bands2 = [(min(xz[1]), max(xz[1]), "#ab47bc", f"FVG {LAB[etf]}, за яким вихід")]
+    lines2 = [(x["entry"], "вхід", "#2962ff", "-"), (x["stop"], "стоп", "#ef5350", "--")]
+    marks2 = [(ts(xz[0]), (d2["high"].max() if sg == 1 else d2["low"].min()), f"WT {LAB[etf]} {'≥60' if sg == 1 else '≤−60'}", "#ab47bc"),
+              (t_b, x["exit"], "вихід", "#ffb74d")]
+    t1k = str(t_b.tz_convert(KYIV))[:16]
+    fig, (ax, ax2) = plt.subplots(2, 1, figsize=(10, 5.6), sharex=True, gridspec_kw=dict(height_ratios=[3, 1], hspace=0.04), facecolor="#131722")
+    candles(ax, ax2, d2, w2, f"{sym} · вихід {t1k} · графік {LAB[etf]}", marks2, bands2, lines2)
+    ax2.set_ylabel(f"WT {LAB[etf]}", color="#d1d4dc", fontsize=8)
+    return _png(fig)
+
 def run(arg):
     sym, rest = arg.split(":", 1)
     wants = [pd.Timestamp(x.strip()).tz_localize(KYIV).tz_convert("UTC") for x in rest.split(",")]
@@ -104,46 +158,10 @@ def run(arg):
         if xz:
             info["exit_arm"] = {"t": str(ts(xz[0]).tz_convert(KYIV))[:16], "zone": xz[1]}
         print("INFO", sym, side, info, flush=True)
-        R = x["R"]
-        # графік 1: ТФ закріпу, від старту сетапу до виходу
-        tf = x["ftf"]; mins = mtf.MIN[tf]
-        t_a, t_b = ts(x["start"]), ts(x["t1"])
-        span = (t_b - t_a).total_seconds() / 60
-        while span / mins > 120 and tf != "12H":
-            tf = mtf.TFS[mtf.TFS.index(tf) + 1]; mins = mtf.MIN[tf]
-        dd = ohlc if tf == "1m" else resample(ohlc, mins)
-        w, _ = bot.wavetrend(dd)
-        d = dd[(dd.index >= t_a - pd.Timedelta(minutes=30 * mins)) & (dd.index <= t_b + pd.Timedelta(minutes=12 * mins))]
-        bands = [(min(x["zone"]), max(x["zone"]), "#f9a825", f"зона закріпу FVG {LAB[x['ftf']]}")]
-        if x.get("obst_z"):
-            bands.append((min(x["obst_z"]), max(x["obst_z"]), "#ef5350", f"перешкода FVG {LAB.get(x['obst_tf'], x['obst_tf'])} ({x['obst_R']}R)"))
-        lines = [(x["entry"], "вхід", "#2962ff", "-"), (x["stop"], "стоп", "#ef5350", "--"), (x["ext"], "екстремум", "#d1d4dc", ":")]
-        marks = [(t_a, (d["low"].min() if sg == 1 else d["high"].max()), "старт сетапу", "#d1d4dc"),
-                 (ts(x["t0"]), x["entry"], "вхід", "#2962ff"), (t_b, x["exit"], "вихід", "#ffb74d")]
-        fig, (ax, ax2) = plt.subplots(2, 1, figsize=(10, 6.2), sharex=True, gridspec_kw=dict(height_ratios=[3, 1], hspace=0.04), facecolor="#131722")
-        candles(ax, ax2, d, w, f"{sym} · {side} · v2 · вхід {info['t0']} (Київ) · закріп {LAB[x['ftf']]} · графік {LAB[tf]}", marks, bands, lines)
-        ax2.set_ylabel(f"WT {LAB[tf]}", color="#d1d4dc", fontsize=8)
-        buf = io.BytesIO(); fig.savefig(buf, dpi=100, bbox_inches="tight", facecolor="#131722"); plt.close(fig)
-        name = f"{sym}_{want.tz_convert(KYIV):%m%d_%H%M}_entry.png"
-        b = base64.b64encode(buf.getvalue()).decode()
-        for i in range(0, len(b), 6000):
-            print("PNG", name, i // 6000, b[i:i + 6000], flush=True)
-        # графік 2: вихід на ТФ виходу (M1…), навколо виходу
-        if xz:
-            etf = x["how"].split()[-1] if x["how"].startswith("вихід") else "1m"
-            em = mtf.MIN.get(etf, 1)
-            dd2 = ohlc if etf == "1m" else resample(ohlc, em)
-            w2, _ = bot.wavetrend(dd2)
-            d2 = dd2[(dd2.index >= ts(x["t0"]) - pd.Timedelta(minutes=40 * em)) & (dd2.index <= t_b + pd.Timedelta(minutes=25 * em))]
-            bands2 = [(min(xz[1]), max(xz[1]), "#ab47bc", f"FVG {LAB[etf]}, за яким вихід")]
-            lines2 = [(x["entry"], "вхід", "#2962ff", "-"), (x["stop"], "стоп", "#ef5350", "--")]
-            marks2 = [(ts(xz[0]), (d2["high"].max() if sg == 1 else d2["low"].min()), f"WT {LAB[etf]} {'≥60' if sg == 1 else '≤−60'}", "#ab47bc"),
-                      (t_b, x["exit"], "вихід", "#ffb74d")]
-            fig, (ax, ax2) = plt.subplots(2, 1, figsize=(10, 5.6), sharex=True, gridspec_kw=dict(height_ratios=[3, 1], hspace=0.04), facecolor="#131722")
-            candles(ax, ax2, d2, w2, f"{sym} · вихід {info['t1']} · графік {LAB[etf]}", marks2, bands2, lines2)
-            ax2.set_ylabel(f"WT {LAB[etf]}", color="#d1d4dc", fontsize=8)
-            buf = io.BytesIO(); fig.savefig(buf, dpi=100, bbox_inches="tight", facecolor="#131722"); plt.close(fig)
-            name = f"{sym}_{want.tz_convert(KYIV):%m%d_%H%M}_exit.png"
-            b = base64.b64encode(buf.getvalue()).decode()
+        name = f"{sym}_{want.tz_convert(KYIV):%m%d_%H%M}"
+        for suf, png in (("entry", entry_png(ohlc, sym, x)), ("exit", exit_png(ohlc, sym, x))):
+            if png is None:
+                continue
+            b = base64.b64encode(png).decode()
             for i in range(0, len(b), 6000):
-                print("PNG", name, i // 6000, b[i:i + 6000], flush=True)
+                print("PNG", f"{name}_{suf}.png", i // 6000, b[i:i + 6000], flush=True)
