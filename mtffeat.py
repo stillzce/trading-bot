@@ -34,6 +34,14 @@ def load(sym, frm, to, now):
     murls = [f"{URL}/daily/metrics/{sym}/{sym}-metrics-{x:%Y-%m-%d}.zip" for x in days]
     with ThreadPoolExecutor(24) as ex:
         k = list(ex.map(get_rows, urls))
+        # місячний архів ще не опубліковано (перші дні місяця) → беремо денні файли цього місяця
+        miss = []
+        for u, p in zip(urls, k):
+            if not p and "/monthly/" in u:
+                mm0 = pd.Timestamp(u[-11:-4], tz="UTC")
+                miss += [f"{URL}/daily/klines/{sym}/1m/{sym}-1m-{x:%Y-%m-%d}.zip"
+                         for x in pd.date_range(mm0, mm0 + pd.DateOffset(months=1) - pd.Timedelta(days=1), freq="D")]
+        k += list(ex.map(get_rows, miss))
         f = list(ex.map(get_rows, furls))
         mm = list(ex.map(get_rows, murls))
     rows = [r for p in k if p for r in p]

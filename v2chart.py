@@ -89,8 +89,8 @@ def run(arg):
                   flush=True)
     for want in wants:
         tw = int(want.value // 60_000_000_000)
-        x = min(tr, key=lambda p: abs(p["t0"] - tw))
-        if abs(x["t0"] - tw) > 24 * 60:
+        x = min(tr, key=lambda p: abs(p["t0"] - tw)) if tr else None
+        if x is None or abs(x["t0"] - tw) > 24 * 60:
             print("NOTFOUND", sym, want, flush=True)
             continue
         sg = x["sg"]

@@ -42,6 +42,13 @@ def daily(sym, now):
         d += pd.Timedelta(days=1)
     with ThreadPoolExecutor(16) as ex:
         parts = list(ex.map(get_rows, urls))
+        miss = []
+        for u, p in zip(urls, parts):
+            if not p and "/monthly/" in u:
+                mm0 = pd.Timestamp(u[-11:-4], tz="UTC")
+                miss += [f"{URL}/daily/klines/{sym}/1d/{sym}-1d-{x:%Y-%m-%d}.zip"
+                         for x in pd.date_range(mm0, mm0 + pd.DateOffset(months=1) - pd.Timedelta(days=1), freq="D")]
+        parts += list(ex.map(get_rows, miss))
     rows = [r for p in parts if p for r in p]
     df = pd.DataFrame([(int(fl(r[0])), fl(r[1]), fl(r[2]), fl(r[3]), fl(r[4])) for r in rows],
                       columns=["t", "open", "high", "low", "close"])
