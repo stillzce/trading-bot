@@ -93,7 +93,7 @@ class Book:
 GATE_TFS = ["4H", "6H", "8H", "12H", "1D", "1W"]
 
 
-def run_engine(D, DD, atr_at, bias_at, use_ctx, t_from, gate=0):
+def run_engine(D, DD, atr_at, bias_at, use_ctx, t_from, gate=0, opp=0):
     """D — ТФ M1…H12 (mtf.prep), DD — {'1D':…, '1W':…} масиви t,h,l,c. Повертає входи з результатами."""
     books = {tf: Book() for tf in TFX}
     ti = {tf: 0 for tf in TFX}
@@ -215,6 +215,12 @@ def run_engine(D, DD, atr_at, bias_at, use_ctx, t_from, gate=0):
                             break
                     if blocked:
                         break
+                if opp:
+                    # проти нас уже є дно/вершина (WT у протилежній зоні) → не входимо
+                    for tfo in (TFS if opp == 2 else TFS[ti_:]):
+                        if zone[-sg][tfo]:
+                            blocked = True
+                            break
                 if not blocked and gate:
                     # напрямок старших ТФ: останній живий FVG на H4…W проти нас і ціна під/в ньому → не входимо
                     for tfh in GATE_TFS:
@@ -310,8 +316,8 @@ def run(arg):
     H, L = D["1m"]["h"], D["1m"]["l"]
     T1 = D["1m"]["t"]
     print("DATA", sym, year, len(m1), "days", len(d1), flush=True)
-    for use_ctx, gate in ((1, 1), (0, 1), (1, 0)):
-        tr = run_engine(D, DD, atr_at, bias_at, use_ctx, a, gate)
+    for use_ctx, gate, opp in ((0, 1, 0), (0, 1, 1), (0, 1, 2), (0, 0, 2)):
+        tr = run_engine(D, DD, atr_at, bias_at, use_ctx, a, gate, opp)
         n = 0
         for x in tr:
             if not (a <= x["t0"] < b):
@@ -327,7 +333,7 @@ def run(arg):
             hh, ll = H[i0:j_end], L[i0:j_end]
             hit = np.flatnonzero((ll <= x["stop"]) if sg == 1 else (hh >= x["stop"]))
             r_stoponly = -1.0 if len(hit) else sg * (D["1m"]["c"][min(j_end, len(T1)) - 1] - e) / R
-            print("V2", json.dumps({"sym": sym, "ctx": use_ctx, "gate": gate, "t0": x["t0"], "t1": x["t1"], "sg": sg, "ftf": x["ftf"],
+            print("V2", json.dumps({"sym": sym, "ctx": use_ctx, "gate": gate, "opp": opp, "t0": x["t0"], "t1": x["t1"], "sg": sg, "ftf": x["ftf"],
                                     "tmin": x["tmin"], "tfs": x["tfs"], "how": x["how"], "r": round(r, 4),
                                     "fee": round(FEE * e / R, 4), "risk%": round(R / e * 100, 4),
                                     "obst_R": x["obst_R"], "obst_tf": x["obst_tf"],
