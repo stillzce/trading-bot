@@ -2308,6 +2308,26 @@ def main():
                 save_state(st)
         if mode == "okx":
             return
+    if mode == "v2test":  # перевірка живого циклу v2 на реальних даних OKX: без Telegram і без ордерів
+        g = globals()
+        g["send_text"] = lambda t, r=None: print("TG", t.replace("\n", " | "), flush=True) or 0
+        g["send_photo"] = lambda p, t, r=None: print("TGPHOTO", len(p or b""), t.replace("\n", " | "), flush=True) or 0
+        st = {}
+        t0 = time.time()
+        v2_cycle(src, st)
+        print("V2TEST перший цикл", round(time.time() - t0), "с", flush=True)
+        for sym, v in V2.items():
+            f = v["gen"].gi_frame.f_locals if v.get("gen") else {}
+            print("V2TEST", sym, "хвилинок", len(v["m1"]), "з", v["m1"].index[0], "по", v["m1"].index[-1],
+                  "днів", len(v["d1"]), "угод за вікно", len(f.get("trades", [])), "відкрито", len(f.get("pos", [])), flush=True)
+            for x in (f.get("trades", []) + f.get("pos", []))[-5:]:
+                print("V2TEST  ", sym, x["sg"], pd.Timestamp(int(x["t0"]) * 60_000_000_000, tz="UTC"), x["ftf"], x.get("how"),
+                      flush=True)
+        time.sleep(65)
+        t0 = time.time()
+        v2_cycle(src, st)
+        print("V2TEST другий цикл", round(time.time() - t0, 1), "с", flush=True)
+        return
     if mode == "symbols":
         names = src.names()
         print("\n".join(names))
