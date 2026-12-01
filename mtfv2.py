@@ -90,7 +90,10 @@ class Book:
         return out
 
 
-def run_engine(D, DD, atr_at, bias_at, use_ctx, t_from):
+GATE_TFS = ["4H", "6H", "8H", "12H", "1D", "1W"]
+
+
+def run_engine(D, DD, atr_at, bias_at, use_ctx, t_from, gate=0):
     """D — ТФ M1…H12 (mtf.prep), DD — {'1D':…, '1W':…} масиви t,h,l,c. Повертає входи з результатами."""
     books = {tf: Book() for tf in TFX}
     ti = {tf: 0 for tf in TFX}
@@ -100,9 +103,15 @@ def run_engine(D, DD, atr_at, bias_at, use_ctx, t_from):
     setup = {1: None, -1: None}
     pos = []
     trades = []
+    dday, dh, dl = None, None, None
     for k in range(len(a1["t"])):
         t = int(a1["t"][k])
         hi1, lo1 = a1["h"][k], a1["l"][k]
+        dk = (t - 1) // 1440  # поточна (незакрита) денна свічка, UTC
+        if dk != dday:
+            dday, dh, dl = dk, hi1, lo1
+        else:
+            dh, dl = max(dh, hi1), min(dl, lo1)
         closed = []
         for tf in TFX:
             arr = src[tf]
@@ -206,6 +215,25 @@ def run_engine(D, DD, atr_at, bias_at, use_ctx, t_from):
                             break
                     if blocked:
                         break
+                if not blocked and gate:
+                    # напрямок старших ТФ: останній живий FVG на H4…W проти нас і ціна під/в ньому → не входимо
+                    for tfh in GATE_TFS:
+                        b = books[tfh]
+                        alive = [(z[2], 1, z) for z in b.bull] + [(z[2], -1, z) for z in b.bear]
+                        if not alive:
+                            continue
+                        _, dirn, z = max(alive, key=lambda x: x[0])
+                        if dirn == -sg and ((sg == 1 and c < z[1]) or (sg == -1 and c > z[0])):
+                            blocked = True
+                            break
+                    if not blocked:
+                        # денний FVG, що формується прямо зараз (поточна денна свічка)
+                        dd = DD["1D"]; jd = ti["1D"]
+                        if jd >= 2:
+                            if sg == 1 and dh < dd["l"][jd - 2] and c < dd["l"][jd - 2]:
+                                blocked = True
+                            if sg == -1 and dl > dd["h"][jd - 2] and c > dd["h"][jd - 2]:
+                                blocked = True
                 if blocked:
                     continue
                 if use_ctx and bias_at(t) != ("BULL" if sg == 1 else "BEAR"):
@@ -282,8 +310,8 @@ def run(arg):
     H, L = D["1m"]["h"], D["1m"]["l"]
     T1 = D["1m"]["t"]
     print("DATA", sym, year, len(m1), "days", len(d1), flush=True)
-    for use_ctx in (1, 0):
-        tr = run_engine(D, DD, atr_at, bias_at, use_ctx, a)
+    for use_ctx, gate in ((1, 1), (0, 1), (1, 0)):
+        tr = run_engine(D, DD, atr_at, bias_at, use_ctx, a, gate)
         n = 0
         for x in tr:
             if not (a <= x["t0"] < b):
@@ -299,7 +327,7 @@ def run(arg):
             hh, ll = H[i0:j_end], L[i0:j_end]
             hit = np.flatnonzero((ll <= x["stop"]) if sg == 1 else (hh >= x["stop"]))
             r_stoponly = -1.0 if len(hit) else sg * (D["1m"]["c"][min(j_end, len(T1)) - 1] - e) / R
-            print("V2", json.dumps({"sym": sym, "ctx": use_ctx, "t0": x["t0"], "t1": x["t1"], "sg": sg, "ftf": x["ftf"],
+            print("V2", json.dumps({"sym": sym, "ctx": use_ctx, "gate": gate, "t0": x["t0"], "t1": x["t1"], "sg": sg, "ftf": x["ftf"],
                                     "tmin": x["tmin"], "tfs": x["tfs"], "how": x["how"], "r": round(r, 4),
                                     "fee": round(FEE * e / R, 4), "risk%": round(R / e * 100, 4),
                                     "obst_R": x["obst_R"], "obst_tf": x["obst_tf"],

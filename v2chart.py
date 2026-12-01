@@ -77,7 +77,7 @@ def run(arg):
     t15 = D["15m"]["t"]
     atr_at = lambda t: (atr15[k] if (k := int(np.searchsorted(t15, t, side="right")) - 1) >= 14 else None)
     bias_at = lambda t: (bias[k] if 0 <= (k := int(np.searchsorted(s_start, t, side="right")) - 1) < len(bias) else None)
-    tr = mtfv2.run_engine(D, DD, atr_at, bias_at, 1, int((frm + pd.Timedelta(days=20)).value // 60_000_000_000))
+    tr = mtfv2.run_engine(D, DD, atr_at, bias_at, 1, int((frm + pd.Timedelta(days=20)).value // 60_000_000_000), 1)
     ohlc = m1[["open", "high", "low", "close", "volume"]]
     lo_t = int((min(wants) - pd.Timedelta(days=2)).value // 60_000_000_000)
     hi_t = int((max(wants) + pd.Timedelta(days=2)).value // 60_000_000_000)
