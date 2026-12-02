@@ -2338,11 +2338,11 @@ def main():
                     filled = (after["high"] >= hi).any() if nm == "ведмежий" else (after["low"] <= lo).any()
                     if not filled:
                         k = pd.Timestamp(dd.index[i - 1]).tz_convert(LOCAL_TZ)
-                        bands.append((lo, hi, col, f"{nm} FVG {TF_LABEL[tf]} {fmt(lo)}–{fmt(hi)} ({k:%H:%M})"))
+                        bands.append((lo, hi, col, f"{nm} FVG {TF_LABEL[tf]} {lo:.6g}–{hi:.6g} (сформовано {k:%H:%M})"))
         d = dd[(dd.index >= a) & (dd.index <= b)]
         y0, y1 = d["low"].min(), d["high"].max()
         bands = [x for x in bands if x[1] >= y0 - (y1 - y0) * 0.3 and x[0] <= y1 + (y1 - y0) * 0.3]
-        marks = []
+        marks = [(b - pd.Timedelta(minutes=mins), d["high"].max(), f"кінець ({b.tz_convert(LOCAL_TZ):%H:%M})", "#ffb74d")]
         fig, (ax, ax2) = plt.subplots(2, 1, figsize=(10, 6.2), sharex=True,
                                       gridspec_kw=dict(height_ratios=[3, 1], hspace=0.04), facecolor="#131722")
         v2chart.candles(ax, ax2, d, w, f"{sym} · {TF_LABEL[tf]} · {a.tz_convert(LOCAL_TZ):%d.%m %H:%M}–{b.tz_convert(LOCAL_TZ):%H:%M} (Київ) · OKX",
