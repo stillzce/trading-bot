@@ -90,6 +90,7 @@ class Book:
         return out
 
 
+NEAR_MODE = "all"  # які старші ТФ блокують: all | x4 (≥4× ТФ закріпу) | h1 (від 1H)
 LIFE = 480  # час життя сетапу, хв (8 год, погоджено 02.12); None — 20 свічок найстаршого ТФ
 DBG = None  # список для діагностики (режим v2why); None — вимкнено
 
@@ -243,6 +244,11 @@ def engine_gen(D, DD, atr_at, bias_at, use_ctx, t_from, gate=0, opp=0):
                 # старший ТФ важливіший: ведмежий FVG старшого ТФ прямо над ціною або ціна в ньому → чекаємо
                 blocked = False
                 for tfh in TFX[ti_ + 1:]:
+                    mh = mtf.MIN.get(tfh, 1440 if tfh == "1D" else 10080)
+                    if NEAR_MODE == "x4" and mh < 4 * mtf.MIN[tf]:
+                        continue
+                    if NEAR_MODE == "h1" and mh < 60:
+                        continue
                     for z in res(tfh):
                         if z[1] > cc and z[0] <= cc + NEAR * at:
                             blocked = f"FVG {tfh} {z[0]*sg:.6g}–{z[1]*sg:.6g} прямо проти нас (<{NEAR} ATR)"
@@ -289,6 +295,11 @@ def engine_gen(D, DD, atr_at, bias_at, use_ctx, t_from, gate=0, opp=0):
                 obst_tf = None
                 obst_z = None
                 for tfh in TFX[ti_ + 1:]:
+                    mh = mtf.MIN.get(tfh, 1440 if tfh == "1D" else 10080)
+                    if NEAR_MODE == "x4" and mh < 4 * mtf.MIN[tf]:
+                        continue
+                    if NEAR_MODE == "h1" and mh < 60:
+                        continue
                     for z in res(tfh):
                         if z[1] > cc:
                             d = max(0.0, z[0] - cc)
@@ -353,10 +364,10 @@ def run(arg):
     H, L = D["1m"]["h"], D["1m"]["l"]
     T1 = D["1m"]["t"]
     print("DATA", sym, year, len(m1), "days", len(d1), flush=True)
-    global LIFE, NEAR
-    for near in (1.5, 0.0, 0.5):
-        NEAR = near
-        life = LIFE = 480
+    global NEAR_MODE
+    for nm in ("all", "x4", "h1"):
+        NEAR_MODE = nm
+        near, life = NEAR, LIFE
         use_ctx, gate, opp = 0, 1, 0
         tr = run_engine(D, DD, atr_at, bias_at, use_ctx, a, gate, opp)
         n = 0
@@ -374,7 +385,7 @@ def run(arg):
             hh, ll = H[i0:j_end], L[i0:j_end]
             hit = np.flatnonzero((ll <= x["stop"]) if sg == 1 else (hh >= x["stop"]))
             r_stoponly = -1.0 if len(hit) else sg * (D["1m"]["c"][min(j_end, len(T1)) - 1] - e) / R
-            print("V2", json.dumps({"sym": sym, "ctx": use_ctx, "gate": gate, "opp": opp, "life": life or 0, "near": near, "t0": x["t0"], "t1": x["t1"], "sg": sg, "ftf": x["ftf"],
+            print("V2", json.dumps({"sym": sym, "ctx": use_ctx, "gate": gate, "opp": opp, "life": life or 0, "near": near, "nm": nm, "t0": x["t0"], "t1": x["t1"], "sg": sg, "ftf": x["ftf"],
                                     "tmin": x["tmin"], "tfs": x["tfs"], "how": x["how"], "r": round(r, 4),
                                     "fee": round(FEE * e / R, 4), "risk%": round(R / e * 100, 4),
                                     "obst_R": x["obst_R"], "obst_tf": x["obst_tf"],
