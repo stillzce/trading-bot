@@ -90,6 +90,7 @@ class Book:
         return out
 
 
+LIFE = None  # час життя сетапу, хв (None — 20 свічок найстаршого ТФ, ≤ 48 год)
 DBG = None  # список для діагностики (режим v2why); None — вимкнено
 
 GATE_TFS = ["4H", "6H", "8H", "12H", "1D", "1W"]
@@ -209,7 +210,7 @@ def engine_gen(D, DD, atr_at, bias_at, use_ctx, t_from, gate=0, opp=0):
             if s is None:
                 continue
             s["ext"] = min(s["ext"], lo1) if sg == 1 else max(s["ext"], hi1)
-            if t - s["start"] > min(48 * 60, 20 * mtf.MIN[TFS[s["top"]]]):
+            if t - s["start"] > (LIFE if LIFE else min(48 * 60, 20 * mtf.MIN[TFS[s["top"]]])):
                 if DBG is not None:
                     DBG.append((t, sg, "сетап прострочено", f"старт {s['start']}, найстарший ТФ {TFS[s['top']]}"))
                 setup[sg] = None
@@ -352,7 +353,10 @@ def run(arg):
     H, L = D["1m"]["h"], D["1m"]["l"]
     T1 = D["1m"]["t"]
     print("DATA", sym, year, len(m1), "days", len(d1), flush=True)
-    for use_ctx, gate, opp in ((0, 1, 0), (0, 1, 1), (0, 1, 2), (0, 0, 2)):
+    global LIFE
+    for life in (None, 60, 120, 240, 480, 1440):
+        LIFE = life
+        use_ctx, gate, opp = 0, 1, 0
         tr = run_engine(D, DD, atr_at, bias_at, use_ctx, a, gate, opp)
         n = 0
         for x in tr:
@@ -369,7 +373,7 @@ def run(arg):
             hh, ll = H[i0:j_end], L[i0:j_end]
             hit = np.flatnonzero((ll <= x["stop"]) if sg == 1 else (hh >= x["stop"]))
             r_stoponly = -1.0 if len(hit) else sg * (D["1m"]["c"][min(j_end, len(T1)) - 1] - e) / R
-            print("V2", json.dumps({"sym": sym, "ctx": use_ctx, "gate": gate, "opp": opp, "t0": x["t0"], "t1": x["t1"], "sg": sg, "ftf": x["ftf"],
+            print("V2", json.dumps({"sym": sym, "ctx": use_ctx, "gate": gate, "opp": opp, "life": life or 0, "t0": x["t0"], "t1": x["t1"], "sg": sg, "ftf": x["ftf"],
                                     "tmin": x["tmin"], "tfs": x["tfs"], "how": x["how"], "r": round(r, 4),
                                     "fee": round(FEE * e / R, 4), "risk%": round(R / e * 100, 4),
                                     "obst_R": x["obst_R"], "obst_tf": x["obst_tf"],
