@@ -90,6 +90,8 @@ class Book:
         return out
 
 
+DBG = None  # список для діагностики (режим v2why); None — вимкнено
+
 GATE_TFS = ["4H", "6H", "8H", "12H", "1D", "1W"]
 
 
@@ -190,6 +192,8 @@ def engine_gen(D, DD, atr_at, bias_at, use_ctx, t_from, gate=0, opp=0):
                     if s is None or (tf in s["tfs"] and xi >= s["top"]):
                         # перше дно, або НОВЕ дно (WT вийшов із зони і зайшов знову) на найстаршому ТФ сетапу
                         # → новий сетап, старий інвалідовано
+                        if DBG is not None:
+                            DBG.append((t, sg, "новий сетап", f"WT {tf} у зоні ({w:.0f})" + (" — старий скинуто" if s else "")))
                         setup[sg] = {"start": t, "ext": D[tf]["l"][j] if sg == 1 else D[tf]["h"][j],
                                      "tmin": xi, "top": xi, "tfs": {tf}}
                     elif tf not in s["tfs"]:
@@ -197,6 +201,8 @@ def engine_gen(D, DD, atr_at, bias_at, use_ctx, t_from, gate=0, opp=0):
                         s["tmin"] = min(s["tmin"], xi)
                         s["top"] = max(s["top"], xi)
                         s["tfs"].add(tf)
+                        if DBG is not None:
+                            DBG.append((t, sg, "підтвердження", f"WT {tf} у зоні ({w:.0f})"))
                 zone[sg][tf] = inz
         for sg in (1, -1):
             s = setup[sg]
@@ -204,6 +210,8 @@ def engine_gen(D, DD, atr_at, bias_at, use_ctx, t_from, gate=0, opp=0):
                 continue
             s["ext"] = min(s["ext"], lo1) if sg == 1 else max(s["ext"], hi1)
             if t - s["start"] > min(48 * 60, 20 * mtf.MIN[TFS[s["top"]]]):
+                if DBG is not None:
+                    DBG.append((t, sg, "сетап прострочено", f"старт {s['start']}, найстарший ТФ {TFS[s['top']]}"))
                 setup[sg] = None
                 continue
             at = atr_at(t)
@@ -223,6 +231,11 @@ def engine_gen(D, DD, atr_at, bias_at, use_ctx, t_from, gate=0, opp=0):
                 before = Book.merged(bk.prev_bear if sg == 1 else [[-z[1], -z[0], z[2]] for z in bk.prev_bull])
                 hit = [z for z in before if z[0] > ext and pc <= z[1] < cc]
                 if not hit:
+                    if DBG is not None:
+                        thru = [z for z in before if pc <= z[1] < cc]
+                        if thru:
+                            DBG.append((t, sg, "закріп без входу", f"{tf}: FVG {thru[0][0]*sg:.6g}–{thru[0][1]*sg:.6g} "
+                                        f"за екстремумом сетапу {s['ext']:.6g}"))
                     continue
                 zsel = max(hit, key=lambda z: z[1])
                 ti_ = TFS.index(tf)
@@ -231,7 +244,7 @@ def engine_gen(D, DD, atr_at, bias_at, use_ctx, t_from, gate=0, opp=0):
                 for tfh in TFX[ti_ + 1:]:
                     for z in res(tfh):
                         if z[1] > cc and z[0] <= cc + NEAR * at:
-                            blocked = True
+                            blocked = f"FVG {tfh} {z[0]*sg:.6g}–{z[1]*sg:.6g} прямо проти нас (<{NEAR} ATR)"
                             break
                     if blocked:
                         break
@@ -250,17 +263,19 @@ def engine_gen(D, DD, atr_at, bias_at, use_ctx, t_from, gate=0, opp=0):
                             continue
                         _, dirn, z = max(alive, key=lambda x: x[0])
                         if dirn == -sg and ((sg == 1 and c < z[1]) or (sg == -1 and c > z[0])):
-                            blocked = True
+                            blocked = f"фільтр старших ТФ: останній FVG {tfh} {z[0]:.6g}–{z[1]:.6g} проти нас"
                             break
                     if not blocked:
                         # денний FVG, що формується прямо зараз (поточна денна свічка)
                         dd = DD["1D"]; jd = ti["1D"]
                         if jd >= 2:
                             if sg == 1 and dh < dd["l"][jd - 2] and c < dd["l"][jd - 2]:
-                                blocked = True
+                                blocked = "денний FVG, що формується, проти нас"
                             if sg == -1 and dl > dd["h"][jd - 2] and c > dd["h"][jd - 2]:
-                                blocked = True
+                                blocked = "денний FVG, що формується, проти нас"
                 if blocked:
+                    if DBG is not None:
+                        DBG.append((t, sg, "заблоковано", f"закріп {tf} за FVG {zsel[0]*sg:.6g}–{zsel[1]*sg:.6g}: {blocked}"))
                     continue
                 if use_ctx and bias_at(t) != ("BULL" if sg == 1 else "BEAR"):
                     continue
@@ -281,7 +296,12 @@ def engine_gen(D, DD, atr_at, bias_at, use_ctx, t_from, gate=0, opp=0):
                                 obst_z = [z[0] * sg, z[1] * sg]
                 obst_R = (obst / R) if obst is not None else 99.0
                 if obst_R < OBST_R:
+                    if DBG is not None:
+                        DBG.append((t, sg, "заблоковано", f"закріп {tf}: перешкода FVG {obst_tf} {obst_z} лише {obst_R:.2f}R "
+                                    f"(вхід {e:.6g}, стоп {stop:.6g})"))
                     continue
+                if DBG is not None:
+                    DBG.append((t, sg, "ВХІД", f"закріп {tf} за FVG {zsel[0]*sg:.6g}–{zsel[1]*sg:.6g}, вхід {e:.6g}, стоп {stop:.6g}, перешкода {obst_R:.2f}R"))
                 if t >= t_from:
                     pos.append({"sg": sg, "entry": e, "stop": stop, "R": R, "t0": t, "ftf": tf, "tmin": TFS[s["tmin"]],
                                 "tfs": sorted(s["tfs"], key=TFS.index), "zone": [zsel[0] * sg, zsel[1] * sg],

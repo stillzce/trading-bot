@@ -2310,6 +2310,31 @@ def main():
                 save_state(st)
         if mode == "okx":
             return
+    if mode.startswith("v2why:"):  # чому v2 взяв / не взяв угоду: v2why:SYM:YYYY-MM-DD HH:MM (Київ)[:годин]
+        import mtfv2
+        _, sym, rest = mode.split(":", 2)
+        want = pd.Timestamp(rest[:16], tz=LOCAL_TZ).tz_convert("UTC")
+        win = 4
+        g = globals()
+        g["SYMBOLS"] = [sym]
+        g["send_text"] = lambda t, r=None: 0
+        g["send_photo"] = lambda p, t, r=None: 0
+        mtfv2.DBG = []
+        v2_cycle(src, {})
+        tw = int(want.value // 60_000_000_000)
+        v = V2[sym]
+        D = v["D"]
+        print(f"V2WHY дані до {v['m1'].index[-1]}", flush=True)
+        for t, sg, what, det in mtfv2.DBG:
+            if tw - win * 60 <= t <= tw + win * 60 or (what in ("новий сетап", "сетап прострочено") and tw - 48 * 60 <= t <= tw + win * 60):
+                kt = pd.Timestamp(t * 60_000_000_000, tz="UTC").tz_convert(LOCAL_TZ)
+                print("V2WHY", f"{kt:%d.%m %H:%M}", "LONG " if sg == 1 else "SHORT", what, "|", det, flush=True)
+        for tf in mtfv2.TFS:
+            a = D[tf]
+            k = int(np.searchsorted(a["t"], tw, side="right")) - 1
+            ws = " ".join(f"{a['w'][i]:.0f}" for i in range(max(0, k - 5), k + 1))
+            print("V2WT", tf, "WT останні 6 закритих до моменту:", ws, flush=True)
+        return
     if mode == "v2test":  # перевірка живого циклу v2 на реальних даних OKX: без Telegram і без ордерів
         g = globals()
         g["send_text"] = lambda t, r=None: print("TG", t.replace("\n", " | "), flush=True) or 0
