@@ -2310,6 +2310,51 @@ def main():
                 save_state(st)
         if mode == "okx":
             return
+    if mode == "tfchart":  # tfchart:SYM:TF:YYYY-MM-DD HH:MM:YYYY-MM-DD HH:MM (Київ) — свічки ТФ з усіма FVG, дані OKX
+        import base64
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        import mtf
+        import mtfv2
+        import v2chart
+        sym, tf, rest = arg.split(":", 2)
+        a = pd.Timestamp(rest[:16], tz=LOCAL_TZ).tz_convert("UTC")
+        b = pd.Timestamp(rest[17:33], tz=LOCAL_TZ).tz_convert("UTC")
+        m1 = src.bars(sym, "1m", a - pd.Timedelta(days=4))
+        m1 = m1[m1.index + pd.Timedelta(minutes=1) <= pd.Timestamp.now(tz="UTC").floor("min")]
+        mins = mtf.MIN[tf]
+        dd = m1 if tf == "1m" else mtfv2.resample(m1, mins)
+        w, _ = wavetrend(dd)
+        h, l = dd["high"].to_numpy(), dd["low"].to_numpy()
+        bands = []
+        for i in range(2, len(dd)):
+            t_i = dd.index[i]
+            if t_i > b or t_i < a - pd.Timedelta(minutes=40 * mins):
+                continue
+            for lo, hi, col, nm in ((h[i], l[i - 2], "#ef5350", "ведмежий"), (h[i - 2], l[i], "#26a69a", "бичачий")):
+                if lo < hi:
+                    after = dd.iloc[i + 1:][dd.index[i + 1:] <= b]
+                    filled = (after["high"] >= hi).any() if nm == "ведмежий" else (after["low"] <= lo).any()
+                    if not filled:
+                        k = pd.Timestamp(dd.index[i - 1]).tz_convert(LOCAL_TZ)
+                        bands.append((lo, hi, col, f"{nm} FVG {TF_LABEL[tf]} {fmt(lo)}–{fmt(hi)} ({k:%H:%M})"))
+        d = dd[(dd.index >= a) & (dd.index <= b)]
+        y0, y1 = d["low"].min(), d["high"].max()
+        bands = [x for x in bands if x[1] >= y0 - (y1 - y0) * 0.3 and x[0] <= y1 + (y1 - y0) * 0.3]
+        marks = []
+        fig, (ax, ax2) = plt.subplots(2, 1, figsize=(10, 6.2), sharex=True,
+                                      gridspec_kw=dict(height_ratios=[3, 1], hspace=0.04), facecolor="#131722")
+        v2chart.candles(ax, ax2, d, w, f"{sym} · {TF_LABEL[tf]} · {a.tz_convert(LOCAL_TZ):%d.%m %H:%M}–{b.tz_convert(LOCAL_TZ):%H:%M} (Київ) · OKX",
+                        marks, bands, [])
+        ax2.set_ylabel(f"WT {TF_LABEL[tf]}", color="#d1d4dc", fontsize=8)
+        png = v2chart._png(fig)
+        for x in bands:
+            print("FVG", x[3], flush=True)
+        enc = base64.b64encode(png).decode()
+        for i in range(0, len(enc), 6000):
+            print("PNG", f"{sym}_{tf}.png", i // 6000, enc[i:i + 6000], flush=True)
+        return
     if mode == "v2why":  # чому v2 взяв / не взяв угоду: v2why:SYM:YYYY-MM-DD HH:MM (Київ)
         import mtfv2
         sym, rest = arg.split(":", 1)
