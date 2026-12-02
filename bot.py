@@ -2310,9 +2310,9 @@ def main():
                 save_state(st)
         if mode == "okx":
             return
-    if mode.startswith("v2why:"):  # чому v2 взяв / не взяв угоду: v2why:SYM:YYYY-MM-DD HH:MM (Київ)[:годин]
+    if mode == "v2why":  # чому v2 взяв / не взяв угоду: v2why:SYM:YYYY-MM-DD HH:MM (Київ)
         import mtfv2
-        _, sym, rest = mode.split(":", 2)
+        sym, rest = arg.split(":", 1)
         want = pd.Timestamp(rest[:16], tz=LOCAL_TZ).tz_convert("UTC")
         win = 4
         g = globals()
