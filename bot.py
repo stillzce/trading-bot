@@ -2326,19 +2326,17 @@ def main():
         mins = mtf.MIN[tf]
         dd = m1 if tf == "1m" else mtfv2.resample(m1, mins)
         w, _ = wavetrend(dd)
-        h, l = dd["high"].to_numpy(), dd["low"].to_numpy()
+        # зони рахуємо так само, як рушій: FVG живе, поки свічка не ЗАКРИЛАСЬ за його дальнім краєм
+        ddc = dd[dd.index + pd.Timedelta(minutes=mins) <= b]
+        bk = mtfv2.Book()
+        hh, ll, cc_ = ddc["high"].to_numpy(), ddc["low"].to_numpy(), ddc["close"].to_numpy()
+        for j in range(len(ddc)):
+            bk.close(j, hh, ll, cc_)
         bands = []
-        for i in range(2, len(dd)):
-            t_i = dd.index[i]
-            if t_i + pd.Timedelta(minutes=mins) > b or t_i < a - pd.Timedelta(minutes=60 * mins):
-                continue
-            for lo, hi, col, nm in ((h[i], l[i - 2], "#ef5350", "ведмежий"), (h[i - 2], l[i], "#26a69a", "бичачий")):
-                if lo < hi:
-                    after = dd.iloc[i + 1:][dd.index[i + 1:] + pd.Timedelta(minutes=mins) <= b]
-                    filled = (after["high"] >= hi).any() if nm == "ведмежий" else (after["low"] <= lo).any()
-                    if not filled:
-                        k = pd.Timestamp(dd.index[i - 1]).tz_convert(LOCAL_TZ)
-                        bands.append((lo, hi, col, f"{nm} FVG {TF_LABEL[tf]} {lo:.6g}–{hi:.6g} (сформовано {k:%H:%M})"))
+        for zs, col, nm in ((bk.bear, "#ef5350", "ведмежий"), (bk.bull, "#26a69a", "бичачий")):
+            for z in mtfv2.Book.merged(zs):
+                k = pd.Timestamp(ddc.index[z[2] - 1]).tz_convert(LOCAL_TZ)
+                bands.append((z[0], z[1], col, f"{nm} FVG {TF_LABEL[tf]} {z[0]:.6g}–{z[1]:.6g} (сформовано {k:%d.%m %H:%M})"))
         d = dd[(dd.index >= a) & (dd.index + pd.Timedelta(minutes=mins) <= b)]
         y0, y1 = d["low"].min(), d["high"].max()
         bands = [x for x in bands if x[1] >= y0 - (y1 - y0) * 0.3 and x[0] <= y1 + (y1 - y0) * 0.3]
