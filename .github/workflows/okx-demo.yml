@@ -13,7 +13,7 @@ on:
         default: "okx"
 
 concurrency:
-  group: ${{ (github.event_name == 'schedule' || inputs.mode == 'loop') && 'okx-demo-loop' || format('okx-demo-{0}', github.run_id) }}
+  group: ${{ (github.event_name == 'schedule' || inputs.mode == 'loop') && 'okx-demo-live' || format('okx-demo-{0}', github.run_id) }}
   cancel-in-progress: false
 
 permissions:
