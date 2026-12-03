@@ -66,10 +66,17 @@ class Book:
 
     def close(self, j, h, l, c):
         if j >= 2:
+            # 4-й елемент — «зону вже тестували»: після утворення ціна (тінню) заходила в неї
+            for z in self.bull:
+                if l[j] <= z[1]:
+                    z[3] = 1
+            for z in self.bear:
+                if h[j] >= z[0]:
+                    z[3] = 1
             if l[j] > h[j - 2]:
-                self.bull.append([h[j - 2], l[j], j])
+                self.bull.append([h[j - 2], l[j], j, 0])
             if h[j] < l[j - 2]:
-                self.bear.append([h[j], l[j - 2], j])
+                self.bear.append([h[j], l[j - 2], j, 0])
         cj = c[j]
         self.prev_bull, self.prev_bear = list(self.bull), list(self.bear)
         self.bull = [z for z in self.bull if cj >= z[0]]
@@ -90,6 +97,7 @@ class Book:
         return out
 
 
+TESTED = 0  # 1 — FVG старшого ТФ, яку вже тестували, не блокує вхід; 2 — і не рахується перешкодою
 OPPCANCEL = 1  # нове дно скасовує шортовий сетап, нова вершина — лонговий (увімкнено 03.12, ок Богдана)
 EARLY = 0  # ранній вхід на зламі: 0 — ні, 1 — стоп під лоєм відкату, 2 — стоп під екстремумом дна
 NEAR_MODE = "all"  # які старші ТФ блокують: all | x4 (≥4× ТФ закріпу) | h1 (від 1H)
@@ -227,13 +235,16 @@ def engine_gen(D, DD, atr_at, bias_at, use_ctx, t_from, gate=0, opp=0):
             if not at:
                 continue
             # опір / підтримка у «лонгових» координатах (для шорта дзеркалимо)
-            def res(tfx, sg=sg):
+            def res(tfx, sg=sg, untested=False):
                 b = books[tfx]
-                return Book.merged(b.bear if sg == 1 else [[-z[1], -z[0], z[2]] for z in b.bull])
+                zs = b.bear if sg == 1 else [[-z[1], -z[0], z[2], z[3]] for z in b.bull]
+                if untested:
+                    zs = [z for z in zs if not z[3]]
+                return Book.merged(zs)
 
             def sup(tfx, sg=sg):
                 b = books[tfx]
-                return b.bull if sg == 1 else [[-z[1], -z[0], z[2]] for z in b.bear]
+                return b.bull if sg == 1 else [[-z[1], -z[0], z[2], z[3]] for z in b.bear]
 
             def try_enter(tf, c, zsel, stop, kind, s=s, sg=sg, at=at):
                 """Спільні фільтри для будь-якого входу. True — увійшли."""
@@ -246,7 +257,7 @@ def engine_gen(D, DD, atr_at, bias_at, use_ctx, t_from, gate=0, opp=0):
                         continue
                     if NEAR_MODE == "h1" and mh < 60:
                         continue
-                    for z in res(tfh):
+                    for z in res(tfh, untested=TESTED >= 1):
                         if z[1] > cc and z[0] <= cc + NEAR * at:
                             blocked = f"FVG {tfh} {z[0]*sg:.6g}–{z[1]*sg:.6g} прямо проти нас (<{NEAR} ATR)"
                             break
@@ -291,7 +302,7 @@ def engine_gen(D, DD, atr_at, bias_at, use_ctx, t_from, gate=0, opp=0):
                         continue
                     if NEAR_MODE == "h1" and mh < 60:
                         continue
-                    for z in res(tfh):
+                    for z in res(tfh, untested=TESTED >= 2):
                         if z[1] > cc:
                             d = max(0.0, z[0] - cc)
                             if obst is None or d < obst:
@@ -409,10 +420,10 @@ def run(arg):
     H, L = D["1m"]["h"], D["1m"]["l"]
     T1 = D["1m"]["t"]
     print("DATA", sym, year, len(m1), "days", len(d1), flush=True)
-    global OPPCANCEL
-    early = EARLY
-    for oc in (0, 1):
-        OPPCANCEL = oc
+    global TESTED
+    early, oc = EARLY, OPPCANCEL
+    for tst in (0, 1, 2):
+        TESTED = tst
         nm, near, life = NEAR_MODE, NEAR, LIFE
         use_ctx, gate, opp = 0, 1, 0
         tr = run_engine(D, DD, atr_at, bias_at, use_ctx, a, gate, opp)
@@ -431,7 +442,7 @@ def run(arg):
             hh, ll = H[i0:j_end], L[i0:j_end]
             hit = np.flatnonzero((ll <= x["stop"]) if sg == 1 else (hh >= x["stop"]))
             r_stoponly = -1.0 if len(hit) else sg * (D["1m"]["c"][min(j_end, len(T1)) - 1] - e) / R
-            print("V2", json.dumps({"sym": sym, "ctx": use_ctx, "gate": gate, "opp": opp, "life": life or 0, "near": near, "nm": nm, "early": early, "oc": oc, "kind": x.get("kind", "закріп")[:6], "t0": x["t0"], "t1": x["t1"], "sg": sg, "ftf": x["ftf"],
+            print("V2", json.dumps({"sym": sym, "ctx": use_ctx, "gate": gate, "opp": opp, "life": life or 0, "near": near, "nm": nm, "early": early, "oc": oc, "tst": tst, "kind": x.get("kind", "закріп")[:6], "t0": x["t0"], "t1": x["t1"], "sg": sg, "ftf": x["ftf"],
                                     "tmin": x["tmin"], "tfs": x["tfs"], "how": x["how"], "r": round(r, 4),
                                     "fee": round(FEE * e / R, 4), "risk%": round(R / e * 100, 4),
                                     "obst_R": x["obst_R"], "obst_tf": x["obst_tf"],
