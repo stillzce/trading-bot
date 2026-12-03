@@ -1,4 +1,5 @@
 name: okx-demo
+run-name: okx-demo ${{ inputs.mode || 'loop' }}
 
 # Демо-торгівля на OKX за сигналами бота. Працює 24/7.
 # Один запуск живе ~5.5 год; щогодинний розклад — страховка: новий запуск чекає в черзі,
@@ -27,6 +28,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # GitHub інколи пускає дві живі копії одночасно, попри concurrency — тоді новіша не торгує
+      - name: Лише одна жива копія
+        id: guard
+        if: github.event_name == 'schedule' || inputs.mode == 'loop'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          n=$(gh api "repos/${{ github.repository }}/actions/workflows/okx-demo.yml/runs?status=in_progress&per_page=100" \
+            -q '[.workflow_runs[]|select(.id < ${{ github.run_id }} and (.event == "schedule" or .display_title == "okx-demo loop"))]|length')
+          echo "старших живих копій: $n"
+          if [ "$n" != "0" ]; then echo "skip=1" >> "$GITHUB_OUTPUT"; fi
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -43,6 +56,7 @@ jobs:
           restore-keys: okxdemo7-
 
       - name: Запуск
+        if: steps.guard.outputs.skip != '1'
         env:
           OKX_DEMO: "1"
           TG_TOKEN: ${{ secrets.TG_TOKEN }}
@@ -73,7 +87,7 @@ jobs:
 
       # стан зберігає лише робочий цикл, щоб разова перевірка не затерла відкриті угоди
       - name: Зберегти стан
-        if: always() && (github.event_name == 'schedule' || inputs.mode == 'loop' || inputs.mode == 'once')
+        if: always() && steps.guard.outputs.skip != '1' && (github.event_name == 'schedule' || inputs.mode == 'loop' || inputs.mode == 'once')
         uses: actions/cache/save@v4
         with:
           path: state
