@@ -90,6 +90,7 @@ class Book:
         return out
 
 
+OPPCANCEL = 0  # 1 — нове дно скасовує шортовий сетап, нова вершина — лонговий
 EARLY = 0  # ранній вхід на зламі: 0 — ні, 1 — стоп під лоєм відкату, 2 — стоп під екстремумом дна
 NEAR_MODE = "all"  # які старші ТФ блокують: all | x4 (≥4× ТФ закріпу) | h1 (від 1H)
 LIFE = 480  # час життя сетапу, хв (8 год, погоджено 02.12); None — 20 свічок найстаршого ТФ
@@ -199,6 +200,11 @@ def engine_gen(D, DD, atr_at, bias_at, use_ctx, t_from, gate=0, opp=0):
                             DBG.append((t, sg, "новий сетап", f"WT {tf} у зоні ({w:.0f})" + (" — старий скинуто" if s else "")))
                         setup[sg] = {"start": t, "ext": D[tf]["l"][j] if sg == 1 else D[tf]["h"][j],
                                      "tmin": xi, "top": xi, "tfs": {tf}}
+                        if OPPCANCEL and setup[-sg] is not None:
+                            # нове дно скасовує шортовий сетап (і навпаки)
+                            if DBG is not None:
+                                DBG.append((t, -sg, "сетап скасовано", f"протилежне {'дно' if sg == 1 else 'вершина'} WT {tf}"))
+                            setup[-sg] = None
                     elif tf not in s["tfs"]:
                         # те саме дно підтвердилось на іншому ТФ
                         s["tmin"] = min(s["tmin"], xi)
@@ -403,9 +409,10 @@ def run(arg):
     H, L = D["1m"]["h"], D["1m"]["l"]
     T1 = D["1m"]["t"]
     print("DATA", sym, year, len(m1), "days", len(d1), flush=True)
-    global EARLY
-    for early in (0, 1, 2):
-        EARLY = early
+    global OPPCANCEL
+    early = EARLY
+    for oc in (0, 1):
+        OPPCANCEL = oc
         nm, near, life = NEAR_MODE, NEAR, LIFE
         use_ctx, gate, opp = 0, 1, 0
         tr = run_engine(D, DD, atr_at, bias_at, use_ctx, a, gate, opp)
@@ -424,7 +431,7 @@ def run(arg):
             hh, ll = H[i0:j_end], L[i0:j_end]
             hit = np.flatnonzero((ll <= x["stop"]) if sg == 1 else (hh >= x["stop"]))
             r_stoponly = -1.0 if len(hit) else sg * (D["1m"]["c"][min(j_end, len(T1)) - 1] - e) / R
-            print("V2", json.dumps({"sym": sym, "ctx": use_ctx, "gate": gate, "opp": opp, "life": life or 0, "near": near, "nm": nm, "early": early, "kind": x.get("kind", "закріп")[:6], "t0": x["t0"], "t1": x["t1"], "sg": sg, "ftf": x["ftf"],
+            print("V2", json.dumps({"sym": sym, "ctx": use_ctx, "gate": gate, "opp": opp, "life": life or 0, "near": near, "nm": nm, "early": early, "oc": oc, "kind": x.get("kind", "закріп")[:6], "t0": x["t0"], "t1": x["t1"], "sg": sg, "ftf": x["ftf"],
                                     "tmin": x["tmin"], "tfs": x["tfs"], "how": x["how"], "r": round(r, 4),
                                     "fee": round(FEE * e / R, 4), "risk%": round(R / e * 100, 4),
                                     "obst_R": x["obst_R"], "obst_tf": x["obst_tf"],
