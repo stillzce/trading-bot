@@ -90,6 +90,7 @@ class Book:
         return out
 
 
+EARLY = 0  # ранній вхід на зламі: 0 — ні, 1 — стоп під лоєм відкату, 2 — стоп під екстремумом дна
 NEAR_MODE = "all"  # які старші ТФ блокують: all | x4 (≥4× ТФ закріпу) | h1 (від 1H)
 LIFE = 480  # час життя сетапу, хв (8 год, погоджено 02.12); None — 20 свічок найстаршого ТФ
 DBG = None  # список для діагностики (режим v2why); None — вимкнено
@@ -219,29 +220,19 @@ def engine_gen(D, DD, atr_at, bias_at, use_ctx, t_from, gate=0, opp=0):
             at = atr_at(t)
             if not at:
                 continue
-            for tf, j in closed:
-                if tf not in TFS or TFS.index(tf) < s["tmin"]:
-                    continue
-                c = D[tf]["c"][j]
-                cprev = D[tf]["c"][j - 1] if j >= 1 else c
-                # опір у «лонгових» координатах (для шорта дзеркалимо)
-                def res(tfx):
-                    b = books[tfx]
-                    return Book.merged(b.bear if sg == 1 else [[-z[1], -z[0], z[2]] for z in b.bull])
-                cc, pc, ext = c * sg, cprev * sg, s["ext"] * sg
-                bk = books[tf]
-                before = Book.merged(bk.prev_bear if sg == 1 else [[-z[1], -z[0], z[2]] for z in bk.prev_bull])
-                hit = [z for z in before if z[0] > ext and pc <= z[1] < cc]
-                if not hit:
-                    if DBG is not None:
-                        thru = [z for z in before if pc <= z[1] < cc]
-                        if thru:
-                            DBG.append((t, sg, "закріп без входу", f"{tf}: FVG {thru[0][0]*sg:.6g}–{thru[0][1]*sg:.6g} "
-                                        f"за екстремумом сетапу {s['ext']:.6g}"))
-                    continue
-                zsel = max(hit, key=lambda z: z[1])
+            # опір / підтримка у «лонгових» координатах (для шорта дзеркалимо)
+            def res(tfx, sg=sg):
+                b = books[tfx]
+                return Book.merged(b.bear if sg == 1 else [[-z[1], -z[0], z[2]] for z in b.bull])
+
+            def sup(tfx, sg=sg):
+                b = books[tfx]
+                return b.bull if sg == 1 else [[-z[1], -z[0], z[2]] for z in b.bear]
+
+            def try_enter(tf, c, zsel, stop, kind, s=s, sg=sg, at=at):
+                """Спільні фільтри для будь-якого входу. True — увійшли."""
+                cc = c * sg
                 ti_ = TFS.index(tf)
-                # старший ТФ важливіший: ведмежий FVG старшого ТФ прямо над ціною або ціна в ньому → чекаємо
                 blocked = False
                 for tfh in TFX[ti_ + 1:]:
                     mh = mtf.MIN.get(tfh, 1440 if tfh == "1D" else 10080)
@@ -256,13 +247,11 @@ def engine_gen(D, DD, atr_at, bias_at, use_ctx, t_from, gate=0, opp=0):
                     if blocked:
                         break
                 if opp:
-                    # проти нас уже є дно/вершина (WT у протилежній зоні) → не входимо
                     for tfo in (TFS if opp == 2 else TFS[ti_:]):
                         if zone[-sg][tfo]:
-                            blocked = True
+                            blocked = "проти нас дно/вершина"
                             break
                 if not blocked and gate:
-                    # напрямок старших ТФ: останній живий FVG на H4…W проти нас і ціна під/в ньому → не входимо
                     for tfh in GATE_TFS:
                         b = books[tfh]
                         alive = [(z[2], 1, z) for z in b.bull] + [(z[2], -1, z) for z in b.bear]
@@ -273,7 +262,6 @@ def engine_gen(D, DD, atr_at, bias_at, use_ctx, t_from, gate=0, opp=0):
                             blocked = f"фільтр старших ТФ: останній FVG {tfh} {z[0]:.6g}–{z[1]:.6g} проти нас"
                             break
                     if not blocked:
-                        # денний FVG, що формується прямо зараз (поточна денна свічка)
                         dd = DD["1D"]; jd = ti["1D"]
                         if jd >= 2:
                             if sg == 1 and dh < dd["l"][jd - 2] and c < dd["l"][jd - 2]:
@@ -282,18 +270,15 @@ def engine_gen(D, DD, atr_at, bias_at, use_ctx, t_from, gate=0, opp=0):
                                 blocked = "денний FVG, що формується, проти нас"
                 if blocked:
                     if DBG is not None:
-                        DBG.append((t, sg, "заблоковано", f"закріп {tf} за FVG {zsel[0]*sg:.6g}–{zsel[1]*sg:.6g}: {blocked}"))
-                    continue
+                        DBG.append((t, sg, "заблоковано", f"{kind} {tf} (зона {zsel[0]*sg:.6g}–{zsel[1]*sg:.6g}): {blocked}"))
+                    return False
                 if use_ctx and bias_at(t) != ("BULL" if sg == 1 else "BEAR"):
-                    continue
+                    return False
                 e = c
-                stop = s["ext"] - sg * e * 0.0001
                 R = sg * (e - stop)
                 if R <= e * 0.0003:
-                    continue
-                obst = None
-                obst_tf = None
-                obst_z = None
+                    return False
+                obst = obst_tf = obst_z = None
                 for tfh in TFX[ti_ + 1:]:
                     mh = mtf.MIN.get(tfh, 1440 if tfh == "1D" else 10080)
                     if NEAR_MODE == "x4" and mh < 4 * mtf.MIN[tf]:
@@ -309,19 +294,73 @@ def engine_gen(D, DD, atr_at, bias_at, use_ctx, t_from, gate=0, opp=0):
                 obst_R = (obst / R) if obst is not None else 99.0
                 if obst_R < OBST_R:
                     if DBG is not None:
-                        DBG.append((t, sg, "заблоковано", f"закріп {tf}: перешкода FVG {obst_tf} {obst_z} лише {obst_R:.2f}R "
+                        DBG.append((t, sg, "заблоковано", f"{kind} {tf}: перешкода FVG {obst_tf} {obst_z} лише {obst_R:.2f}R "
                                     f"(вхід {e:.6g}, стоп {stop:.6g})"))
-                    continue
+                    return False
                 if DBG is not None:
-                    DBG.append((t, sg, "ВХІД", f"закріп {tf} за FVG {zsel[0]*sg:.6g}–{zsel[1]*sg:.6g}, вхід {e:.6g}, стоп {stop:.6g}, перешкода {obst_R:.2f}R"))
+                    DBG.append((t, sg, "ВХІД", f"{kind} {tf}, зона {zsel[0]*sg:.6g}–{zsel[1]*sg:.6g}, вхід {e:.6g}, стоп {stop:.6g}, перешкода {obst_R:.2f}R"))
                 if t >= t_from:
                     pos.append({"sg": sg, "entry": e, "stop": stop, "R": R, "t0": t, "ftf": tf, "tmin": TFS[s["tmin"]],
                                 "tfs": sorted(s["tfs"], key=TFS.index), "zone": [zsel[0] * sg, zsel[1] * sg],
                                 "obst_R": round(obst_R, 2), "obst_tf": obst_tf, "obst_z": obst_z, "arm": {}, "armt": {}, "k0": k,
-                                "start": s["start"], "ext": s["ext"]})
-                setup[sg] = None
-                break
+                                "start": s["start"], "ext": s["ext"], "kind": kind})
+                return True
 
+            entered = False
+            # 2а) РАННІЙ ВХІД (гіпотеза 03.12): структура на ТФ дна — вищий лой (по закриттях) всередині свіжого
+            #     FVG старшого ТФ, потім закриття вище останнього фрактального хаю → вхід без очікування закріпу
+            if EARLY:
+                ys = TFS[s["top"]]
+                for tf, j in closed:
+                    if tf != ys or j < 2:
+                        continue
+                    A = D[tf]
+                    if A["t"][j - 1] - mtf.MIN[tf] < s["start"]:
+                        continue
+                    c2, c1, c0 = A["c"][j - 2] * sg, A["c"][j - 1] * sg, A["c"][j] * sg
+                    stt = s.setdefault("st", {"H": None, "L": None, "Lw": None, "zone": None})
+                    if c1 > c2 and c1 >= c0:
+                        stt.update(H=c1, L=None, Lw=None, zone=None)
+                    elif c1 < c2 and c1 <= c0 and stt["H"] is not None and c1 > s["ext"] * sg:
+                        lw = min((A["l"][x] if sg == 1 else -A["h"][x]) for x in (j - 2, j - 1, j))
+                        zin = None
+                        for tfh in TFS[TFS.index(tf) + 1:]:
+                            for z in sup(tfh):
+                                if z[0] <= c1 <= z[1] and D[tfh]["t"][z[2]] >= s["start"]:
+                                    zin = (tfh, z)
+                                    break
+                            if zin:
+                                break
+                        stt.update(L=c1, Lw=lw, zone=zin)
+                    if stt["zone"] and stt["H"] is not None and c0 > stt["H"] >= c1:
+                        stop = (stt["Lw"] if EARLY == 1 else s["ext"] * sg) * sg - sg * A["c"][j] * 0.0001
+                        z = stt["zone"][1]
+                        if try_enter(tf, A["c"][j], z, stop, f"ранній вхід (злам {tf}, FVG {stt['zone'][0]})"):
+                            entered = True
+                        stt.update(zone=None)
+            if entered:
+                setup[sg] = None
+                continue
+            for tf, j in closed:
+                if tf not in TFS or TFS.index(tf) < s["tmin"]:
+                    continue
+                c = D[tf]["c"][j]
+                cprev = D[tf]["c"][j - 1] if j >= 1 else c
+                cc, pc, ext = c * sg, cprev * sg, s["ext"] * sg
+                bk = books[tf]
+                before = Book.merged(bk.prev_bear if sg == 1 else [[-z[1], -z[0], z[2]] for z in bk.prev_bull])
+                hit = [z for z in before if z[0] > ext and pc <= z[1] < cc]
+                if not hit:
+                    if DBG is not None:
+                        thru = [z for z in before if pc <= z[1] < cc]
+                        if thru:
+                            DBG.append((t, sg, "закріп без входу", f"{tf}: FVG {thru[0][0]*sg:.6g}–{thru[0][1]*sg:.6g} "
+                                        f"за екстремумом сетапу {s['ext']:.6g}"))
+                    continue
+                zsel = max(hit, key=lambda z: z[1])
+                if try_enter(tf, c, zsel, s["ext"] - sg * c * 0.0001, "закріп"):
+                    setup[sg] = None
+                    break
 
 def run(arg):
     sym, year = arg.split(":")
@@ -364,10 +403,10 @@ def run(arg):
     H, L = D["1m"]["h"], D["1m"]["l"]
     T1 = D["1m"]["t"]
     print("DATA", sym, year, len(m1), "days", len(d1), flush=True)
-    global NEAR_MODE
-    for nm in ("all", "x4", "h1"):
-        NEAR_MODE = nm
-        near, life = NEAR, LIFE
+    global EARLY
+    for early in (0, 1, 2):
+        EARLY = early
+        nm, near, life = NEAR_MODE, NEAR, LIFE
         use_ctx, gate, opp = 0, 1, 0
         tr = run_engine(D, DD, atr_at, bias_at, use_ctx, a, gate, opp)
         n = 0
@@ -385,7 +424,7 @@ def run(arg):
             hh, ll = H[i0:j_end], L[i0:j_end]
             hit = np.flatnonzero((ll <= x["stop"]) if sg == 1 else (hh >= x["stop"]))
             r_stoponly = -1.0 if len(hit) else sg * (D["1m"]["c"][min(j_end, len(T1)) - 1] - e) / R
-            print("V2", json.dumps({"sym": sym, "ctx": use_ctx, "gate": gate, "opp": opp, "life": life or 0, "near": near, "nm": nm, "t0": x["t0"], "t1": x["t1"], "sg": sg, "ftf": x["ftf"],
+            print("V2", json.dumps({"sym": sym, "ctx": use_ctx, "gate": gate, "opp": opp, "life": life or 0, "near": near, "nm": nm, "early": early, "kind": x.get("kind", "закріп")[:6], "t0": x["t0"], "t1": x["t1"], "sg": sg, "ftf": x["ftf"],
                                     "tmin": x["tmin"], "tfs": x["tfs"], "how": x["how"], "r": round(r, 4),
                                     "fee": round(FEE * e / R, 4), "risk%": round(R / e * 100, 4),
                                     "obst_R": x["obst_R"], "obst_tf": x["obst_tf"],

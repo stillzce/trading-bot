@@ -2363,6 +2363,8 @@ def main():
         g["send_text"] = lambda t, r=None: 0
         g["send_photo"] = lambda p, t, r=None: 0
         mtfv2.DBG = []
+        if rest[16:].startswith(":e"):
+            mtfv2.EARLY = int(rest[18:19])
         v2_cycle(src, {})
         tw = int(want.value // 60_000_000_000)
         v = V2[sym]
