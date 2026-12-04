@@ -97,6 +97,7 @@ class Book:
         return out
 
 
+RUN_TST = (0,)  # які варіанти TESTED ганяти в бектесті
 TESTED = 0  # 1 — FVG старшого ТФ, яку вже тестували, не блокує вхід; 2 — і не рахується перешкодою
 OPPCANCEL = 1  # нове дно скасовує шортовий сетап, нова вершина — лонговий (увімкнено 03.12, ок Богдана)
 EARLY = 0  # ранній вхід на зламі: 0 — ні, 1 — стоп під лоєм відкату, 2 — стоп під екстремумом дна
@@ -422,7 +423,7 @@ def run(arg):
     print("DATA", sym, year, len(m1), "days", len(d1), flush=True)
     global TESTED
     early, oc = EARLY, OPPCANCEL
-    for tst in (0, 1, 2):
+    for tst in RUN_TST:
         TESTED = tst
         nm, near, life = NEAR_MODE, NEAR, LIFE
         use_ctx, gate, opp = 0, 1, 0

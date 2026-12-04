@@ -1,0 +1,74 @@
+"""Бектест MTF v2 на не-крипті: золото, індекси, валюти. Хвилинки з Dukascopy (безкоштовний архів).
+Режим: mtfx:SYM:YEAR, SYM — назва в Dukascopy (XAUUSD, EURUSD, GBPUSD, USA500IDXUSD, USATECHIDXUSD).
+Витрати (спред + комісія) задаються на інструмент у частках ціни за вхід+вихід."""
+import lzma
+import struct
+from concurrent.futures import ThreadPoolExecutor
+
+import numpy as np
+import pandas as pd
+import requests
+
+import mtfv2
+
+COST = {"EURUSD": 0.0001, "GBPUSD": 0.00015, "XAUUSD": 0.0003, "USA500IDXUSD": 0.0002, "USATECHIDXUSD": 0.0002}
+POINT = {"EURUSD": 1e-5, "GBPUSD": 1e-5, "XAUUSD": 1e-3, "USA500IDXUSD": 1e-3, "USATECHIDXUSD": 1e-3}
+S = requests.Session()
+
+
+def _day(sym, d):
+    url = f"https://datafeed.dukascopy.com/datafeed/{sym}/{d.year}/{d.month - 1:02d}/{d.day:02d}/BID_candles_min_1.bi5"
+    for _ in range(4):
+        try:
+            r = S.get(url, timeout=30)
+            if r.status_code == 404:
+                return None
+            if r.status_code == 200:
+                if not r.content:
+                    return None
+                raw = lzma.decompress(r.content)
+                n = len(raw) // 24
+                arr = np.array(struct.unpack(">" + "iiiiif" * n, raw[:n * 24]), dtype=float).reshape(n, 6)
+                return d, arr
+        except Exception:
+            pass
+    return None
+
+
+def load(sym, frm, to, now):
+    days = pd.date_range(frm.normalize(), min(to, now).normalize(), freq="D")
+    days = [d for d in days if d.weekday() != 5]  # субота — ринок закритий
+    with ThreadPoolExecutor(16) as ex:
+        res = [x for x in ex.map(lambda d: _day(sym, d), days) if x]
+    p = POINT.get(sym, 1e-5)
+    parts = []
+    for d, a in res:
+        a = a[a[:, 5] > 0]  # хвилини без торгів (вихідні, ніч) — викидаємо
+        if not len(a):
+            continue
+        idx = d + pd.to_timedelta(a[:, 0], unit="s")
+        parts.append(pd.DataFrame({"open": a[:, 1] * p, "close": a[:, 2] * p, "low": a[:, 3] * p,
+                                   "high": a[:, 4] * p, "volume": a[:, 5]}, index=idx))
+    m1 = pd.concat(parts).sort_index()
+    m1 = m1[~m1.index.duplicated()]
+    m1.index = m1.index.tz_convert("UTC") if m1.index.tz else m1.index.tz_localize("UTC")
+    print("DUKA", sym, len(res), "днів", len(m1), "хвилин", m1.index[0], m1.index[-1], flush=True)
+    return m1, None, None
+
+
+def run(arg):
+    sym, year = arg.split(":")
+    cache = {}
+
+    def _load(s, frm, to, now):
+        m1, _, _ = load(s, frm, to, now)
+        cache["m1"] = m1
+        return m1, None, None
+
+    def _daily(s, now):
+        m1 = cache["m1"]
+        return m1.resample("1D").agg({"open": "first", "high": "max", "low": "min", "close": "last"}).dropna()
+
+    mtfv2.load, mtfv2.daily = _load, _daily
+    mtfv2.FEE = COST.get(sym, 0.0002)
+    mtfv2.run(f"{sym}:{year}")
