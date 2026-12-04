@@ -2526,6 +2526,9 @@ def main():
     elif mode == "mtfx":
         import mtfx
         mtfx.run(arg)
+    elif mode == "wtx":
+        import wtx
+        wtx.run(arg)
     elif mode == "mtffeat":
         import mtffeat
         mtffeat.run(arg)
