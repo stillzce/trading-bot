@@ -2532,6 +2532,9 @@ def main():
     elif mode == "wtm":
         import wtm
         wtm.run(arg)
+    elif mode == "zoo":
+        import zoo
+        zoo.run(arg)
     elif mode == "mtffeat":
         import mtffeat
         mtffeat.run(arg)
