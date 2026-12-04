@@ -49,6 +49,17 @@ def load(sym, frm, to, now):
         idx = d + pd.to_timedelta(a[:, 0], unit="s")
         parts.append(pd.DataFrame({"open": a[:, 1] * p, "close": a[:, 2] * p, "low": a[:, 3] * p,
                                    "high": a[:, 4] * p, "volume": a[:, 5]}, index=idx))
+    if not parts:
+        d = days[len(days) // 2]
+        url = f"https://datafeed.dukascopy.com/datafeed/{sym}/{d.year}/{d.month - 1:02d}/{d.day:02d}/BID_candles_min_1.bi5"
+        try:
+            r = S.get(url, timeout=30)
+            print("DUKA-DEBUG", url, r.status_code, len(r.content), r.content[:40], flush=True)
+            raw = lzma.decompress(r.content)
+            print("DUKA-DEBUG raw", len(raw), raw[:48], flush=True)
+        except Exception as e:
+            print("DUKA-DEBUG помилка", repr(e), flush=True)
+        raise SystemExit("немає даних")
     m1 = pd.concat(parts).sort_index()
     m1 = m1[~m1.index.duplicated()]
     m1.index = m1.index.tz_convert("UTC") if m1.index.tz else m1.index.tz_localize("UTC")
