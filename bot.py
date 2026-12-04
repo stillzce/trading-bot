@@ -2535,6 +2535,9 @@ def main():
     elif mode == "zoo":
         import zoo
         zoo.run(arg)
+    elif mode == "fxd":
+        import fxd
+        fxd.run(arg)
     elif mode == "mtffeat":
         import mtffeat
         mtffeat.run(arg)

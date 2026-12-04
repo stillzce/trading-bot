@@ -45,7 +45,19 @@ jobs:
           python-version: "3.12"
           cache: pip
 
-      - run: pip install -r requirements.txt && if [[ "${{ inputs.mode }}" == turtleml* ]]; then pip install scikit-learn; fi
+      - run: pip install -r requirements.txt && if [[ "${{ inputs.mode }}" == turtleml* || "${{ inputs.mode }}" == fxml* ]]; then pip install scikit-learn; fi
+
+      # кеш хвилинок Dukascopy (золото, індекси, валюти) — один ключ на інструмент
+      - name: Інструмент для кешу
+        id: duka
+        if: contains(inputs.mode, 'USD')
+        run: echo "sym=$(echo '${{ inputs.mode }}' | grep -oE '(XAUUSD|EURUSD|GBPUSD|USA500IDXUSD|USATECHIDXUSD)' | head -1)" >> "$GITHUB_OUTPUT"
+      - name: Кеш хвилинок
+        if: steps.duka.outputs.sym != ''
+        uses: actions/cache@v4
+        with:
+          path: duka_cache
+          key: duka-${{ steps.duka.outputs.sym }}-v1
 
       # окремий стан, щоб не змішувався з основним ботом (ключ НЕ починається з "state-"; okxdemo7 — MTF v2 з нуля 01.12)
       - name: Відновити стан

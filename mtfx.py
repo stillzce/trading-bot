@@ -44,6 +44,27 @@ def _day(sym, d):
 
 
 def load(sym, frm, to, now):
+    import os
+    cf = f"duka_cache/{sym}.pkl"
+    if os.path.exists(cf):
+        cached = pd.read_pickle(cf)
+        last = cached.index[-1].normalize() - pd.Timedelta(days=1)
+        if cached.index[0] <= frm + pd.Timedelta(days=4) and last >= min(to, now).normalize() - pd.Timedelta(days=1):
+            print("DUKA кеш", sym, len(cached), flush=True)
+            return cached[(cached.index >= frm) & (cached.index < to)], None, None
+        if cached.index[0] <= frm + pd.Timedelta(days=4):
+            new, _, _ = _load_net(sym, last, to, now)
+            full = pd.concat([cached[cached.index < last], new])
+            full = full[~full.index.duplicated()].sort_index()
+            full.to_pickle(cf)
+            return full[(full.index >= frm) & (full.index < to)], None, None
+    m1, _, _ = _load_net(sym, frm, to, now)
+    os.makedirs("duka_cache", exist_ok=True)
+    m1.to_pickle(cf)
+    return m1, None, None
+
+
+def _load_net(sym, frm, to, now):
     days = pd.date_range(frm.normalize(), min(to, now).normalize(), freq="D")
     days = [d for d in days if d.weekday() != 5]  # субота — ринок закритий
     with ThreadPoolExecutor(3) as ex:
