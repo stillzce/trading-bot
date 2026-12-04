@@ -2,6 +2,7 @@
 Режим: mtfx:SYM:YEAR, SYM — назва в Dukascopy (XAUUSD, EURUSD, GBPUSD, USA500IDXUSD, USATECHIDXUSD).
 Витрати (спред + комісія) задаються на інструмент у частках ціни за вхід+вихід."""
 import lzma
+import time
 import struct
 from concurrent.futures import ThreadPoolExecutor
 
@@ -17,8 +18,10 @@ S = requests.Session()
 
 
 def _day(sym, d):
+    """Один день хвилинок. Dukascopy обмежує частоту (429) — чекаємо і повторюємо."""
     url = f"https://datafeed.dukascopy.com/datafeed/{sym}/{d.year}/{d.month - 1:02d}/{d.day:02d}/BID_candles_min_1.bi5"
-    for _ in range(4):
+    wait = 2.0
+    for _ in range(12):
         try:
             r = S.get(url, timeout=30)
             if r.status_code == 404:
@@ -30,15 +33,20 @@ def _day(sym, d):
                 n = len(raw) // 24
                 arr = np.array(struct.unpack(">" + "iiiiif" * n, raw[:n * 24]), dtype=float).reshape(n, 6)
                 return d, arr
+            if r.status_code == 429:
+                time.sleep(wait)
+                wait = min(wait * 2, 60)
+                continue
         except Exception:
-            pass
+            time.sleep(wait)
+    print("DUKA-MISS", url, flush=True)
     return None
 
 
 def load(sym, frm, to, now):
     days = pd.date_range(frm.normalize(), min(to, now).normalize(), freq="D")
     days = [d for d in days if d.weekday() != 5]  # субота — ринок закритий
-    with ThreadPoolExecutor(16) as ex:
+    with ThreadPoolExecutor(3) as ex:
         res = [x for x in ex.map(lambda d: _day(sym, d), days) if x]
     p = POINT.get(sym, 1e-5)
     parts = []
@@ -68,18 +76,14 @@ def load(sym, frm, to, now):
 
 
 def run(arg):
-    sym, year = arg.split(":")
-    cache = {}
-
-    def _load(s, frm, to, now):
-        m1, _, _ = load(s, frm, to, now)
-        cache["m1"] = m1
-        return m1, None, None
-
-    def _daily(s, now):
-        m1 = cache["m1"]
-        return m1.resample("1D").agg({"open": "first", "high": "max", "low": "min", "close": "last"}).dropna()
-
-    mtfv2.load, mtfv2.daily = _load, _daily
+    """mtfx:SYM — качає всю історію один раз (2019-12 … зараз) і ганяє рушій по роках 2020…2026."""
+    sym = arg.split(":")[0]
+    years = [int(arg.split(":")[1])] if ":" in arg and arg.split(":")[1].isdigit() else list(range(2020, 2027))
+    now = pd.Timestamp.now(tz="UTC")
+    full, _, _ = load(sym, pd.Timestamp(f"{years[0] - 1}-12-01", tz="UTC"), pd.Timestamp(f"{years[-1] + 1}-02-01", tz="UTC"), now)
+    d1 = full.resample("1D").agg({"open": "first", "high": "max", "low": "min", "close": "last"}).dropna()
+    mtfv2.load = lambda s, frm, to, now: (full[(full.index >= frm) & (full.index < to)], None, None)
+    mtfv2.daily = lambda s, now: d1
     mtfv2.FEE = COST.get(sym, 0.0002)
-    mtfv2.run(f"{sym}:{year}")
+    for y in years:
+        mtfv2.run(f"{sym}:{y}")
