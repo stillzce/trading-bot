@@ -1,3 +1,4 @@
+import json
 """Графіки окремих угод рушія MTF v2 (дослідження). Режим v2chart:SYM:YYYY-MM-DD HH:MM (київський час входу)[,…]."""
 import base64
 import io
@@ -159,6 +160,25 @@ def run(arg):
             info["exit_arm"] = {"t": str(ts(xz[0]).tz_convert(KYIV))[:16], "zone": xz[1]}
         print("INFO", sym, side, info, flush=True)
         name = f"{sym}_{want.tz_convert(KYIV):%m%d_%H%M}"
+        try:
+            for nm_, fn_ in (("entry", entry_png), ("exit", exit_png)):
+                pass
+            tf = x["ftf"]; mins = mtf.MIN[tf]
+            t_a, t_b = ts(x["start"]), ts(x.get("t1") or x["t0"])
+            while (t_b - t_a).total_seconds() / 60 / mins > 120 and tf != "12H":
+                tf = mtf.TFS[mtf.TFS.index(tf) + 1]; mins = mtf.MIN[tf]
+            dd = ohlc if tf == "1m" else resample(ohlc, mins)
+            w, _ = bot.wavetrend(dd)
+            d = dd[(dd.index >= t_a - pd.Timedelta(minutes=30 * mins)) & (dd.index <= t_b + pd.Timedelta(minutes=12 * mins))]
+            wv = w.reindex(d.index)
+            rows = [[str(k.tz_convert(KYIV))[:16], round(float(r.open), 6), round(float(r.high), 6), round(float(r.low), 6),
+                     round(float(r.close), 6), round(float(wv.loc[k]), 1)] for k, r in d.iterrows()]
+            print("OHLC", json.dumps({"name": name, "tf": tf, "rows": rows, "trade": {k: (str(v) if not isinstance(v, (int, float, list, str)) else v)
+                  for k, v in x.items() if k in ("sg", "entry", "stop", "exit", "zone", "obst_z", "obst_tf", "ext", "ftf", "how", "tfs")},
+                  "t0": str(ts(x["t0"]).tz_convert(KYIV))[:16], "t1": str(ts(x["t1"]).tz_convert(KYIV))[:16] if x.get("t1") else None,
+                  "start": str(ts(x["start"]).tz_convert(KYIV))[:16]}, default=float), flush=True)
+        except Exception as e_:
+            print("OHLC-ERR", e_, flush=True)
         for suf, png in (("entry", entry_png(ohlc, sym, x)), ("exit", exit_png(ohlc, sym, x))):
             if png is None:
                 continue
