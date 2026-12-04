@@ -2374,6 +2374,15 @@ def main():
             if tw - win * 60 <= t <= tw + win * 60 or (what in ("новий сетап", "сетап прострочено") and tw - 48 * 60 <= t <= tw + win * 60):
                 kt = pd.Timestamp(t * 60_000_000_000, tz="UTC").tz_convert(LOCAL_TZ)
                 print("V2WHY", f"{kt:%d.%m %H:%M}", "LONG " if sg == 1 else "SHORT", what, "|", det, flush=True)
+        f = v["gen"].gi_frame.f_locals if v.get("gen") else {}
+        for x in f.get("trades", []) + f.get("pos", []):
+            if abs(x["t0"] - tw) <= win * 60:
+                k0 = pd.Timestamp(int(x["t0"]) * 60_000_000_000, tz="UTC").tz_convert(LOCAL_TZ)
+                k1 = (pd.Timestamp(int(x["t1"]) * 60_000_000_000, tz="UTC").tz_convert(LOCAL_TZ).strftime("%d.%m %H:%M")
+                      if x.get("t1") else "ще відкрита")
+                r = x["sg"] * ((x.get("exit") or float(v["m1"]["close"].iloc[-1])) - x["entry"]) / x["R"]
+                print("V2TRADE", f"{k0:%d.%m %H:%M}", "LONG" if x["sg"] == 1 else "SHORT", "вхід", x["entry"], "стоп", x["stop"],
+                      "вихід", k1, x.get("how") or "", x.get("exit"), f"{r:+.2f}R", "mfe", x.get("mfe"), flush=True)
         for tf in mtfv2.TFS:
             a = D[tf]
             k = int(np.searchsorted(a["t"], tw, side="right")) - 1
