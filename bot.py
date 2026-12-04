@@ -2529,6 +2529,9 @@ def main():
     elif mode == "wtx":
         import wtx
         wtx.run(arg)
+    elif mode == "wtm":
+        import wtm
+        wtm.run(arg)
     elif mode == "mtffeat":
         import mtffeat
         mtffeat.run(arg)
