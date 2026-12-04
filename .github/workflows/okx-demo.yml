@@ -59,6 +59,37 @@ jobs:
           path: duka_cache
           key: duka-${{ steps.duka.outputs.sym }}-v1
 
+      - name: Кеш EURUSD (для mine)
+        if: startsWith(inputs.mode, 'mine')
+        uses: actions/cache/restore@v4
+        with:
+          path: duka_cache
+          key: duka-EURUSD-v1
+      - name: Кеш GBPUSD (для mine)
+        if: startsWith(inputs.mode, 'mine')
+        uses: actions/cache/restore@v4
+        with:
+          path: duka_cache
+          key: duka-GBPUSD-v1
+      - name: Кеш XAUUSD (для mine)
+        if: startsWith(inputs.mode, 'mine')
+        uses: actions/cache/restore@v4
+        with:
+          path: duka_cache
+          key: duka-XAUUSD-v1
+      - name: Кеш USA500IDXUSD (для mine)
+        if: startsWith(inputs.mode, 'mine')
+        uses: actions/cache/restore@v4
+        with:
+          path: duka_cache
+          key: duka-USA500IDXUSD-v1
+      - name: Кеш USATECHIDXUSD (для mine)
+        if: startsWith(inputs.mode, 'mine')
+        uses: actions/cache/restore@v4
+        with:
+          path: duka_cache
+          key: duka-USATECHIDXUSD-v1
+
       # окремий стан, щоб не змішувався з основним ботом (ключ НЕ починається з "state-"; okxdemo7 — MTF v2 з нуля 01.12)
       - name: Відновити стан
         uses: actions/cache/restore@v4
