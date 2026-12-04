@@ -417,6 +417,86 @@ def manage_variants(sg, e, R, hh, ll, cc, n_orig, r_orig):
     return {k: round(float(v), 4) for k, v in out.items()}
 
 
+def feat_ctx(m1, d1, fund, met, D, atr_at):
+    """Готує масиви для ознак угоди (дослідження «що спільного в найкращих угодах»)."""
+    c = m1["close"].to_numpy()
+    T = D["1m"]["t"]
+    qv = (m1["volume"] * m1["close"]).to_numpy() if "tbq" not in m1 else m1["volume"].to_numpy()
+    tbq = m1["tbq"].to_numpy() if "tbq" in m1 else None
+    cv = np.r_[0, np.cumsum(np.nan_to_num(qv))]
+    ct = np.r_[0, np.cumsum(np.nan_to_num(tbq))] if tbq is not None else None
+    hi = m1["high"].rolling(1440, min_periods=60).max().to_numpy()
+    lo = m1["low"].rolling(1440, min_periods=60).min().to_numpy()
+    dc = d1["close"]
+    dt = (d1.index + pd.Timedelta(days=1)).values.astype("datetime64[m]").astype(np.int64)
+    e20, e50, e200 = (dc.ewm(span=n, adjust=False).mean().to_numpy() for n in (20, 50, 200))
+    w = dc.resample("W-MON", label="left", closed="left").last().dropna()
+    wt_ = (w.index + pd.Timedelta(days=7)).values.astype("datetime64[m]").astype(np.int64)
+    we10 = w.ewm(span=10, adjust=False).mean().to_numpy()
+    fu_t = fund.index.values.astype("datetime64[m]").astype(np.int64) if fund is not None and len(fund) else None
+    me = None
+    if met is not None and len(met):
+        me = (met.index.values.astype("datetime64[m]").astype(np.int64), met["oi"].to_numpy(), met["ls"].to_numpy(), met["top_ls"].to_numpy())
+    return dict(c=c, T=T, cv=cv, ct=ct, hi=hi, lo=lo, dt=dt, dcl=dc.to_numpy(), e20=e20, e50=e50, e200=e200, wt=wt_, wc=w.to_numpy(),
+                we10=we10, fu_t=fu_t, fu=(fund.to_numpy() if fu_t is not None else None), me=me, D=D, atr_at=atr_at)
+
+
+def feat_at(F, x):
+    try:
+        sg, e, t0 = x["sg"], x["entry"], int(x["t0"])
+        T, c = F["T"], F["c"]
+        k = int(np.searchsorted(T, t0, side="right")) - 1
+        f = {}
+        ret = lambda m: sg * (c[k] / c[max(0, k - m)] - 1) * 100
+        f["f_ret1h"], f["f_ret4h"], f["f_ret24h"], f["f_ret7d"] = (round(ret(m), 3) for m in (60, 240, 1440, 10080))
+        a15 = F["atr_at"](t0) or np.nan
+        f["f_atr_pct"] = round(a15 / e * 100, 4)
+        f["f_stop_atr"] = round(x["R"] / a15, 3) if a15 == a15 else None
+        rng = F["hi"][k] - F["lo"][k]
+        pos = (c[k] - F["lo"][k]) / rng if rng > 0 else 0.5
+        f["f_pos24"] = round(pos if sg == 1 else 1 - pos, 3)
+        v1 = F["cv"][k + 1] - F["cv"][max(0, k - 59)]
+        v7 = (F["cv"][k + 1] - F["cv"][max(0, k - 10079)]) / 168
+        f["f_vol_ratio"] = round(v1 / v7, 3) if v7 > 0 else None
+        if F["ct"] is not None:
+            for nm, m in (("1h", 60), ("24h", 1440)):
+                vv = F["cv"][k + 1] - F["cv"][max(0, k - m + 1)]
+                tb = F["ct"][k + 1] - F["ct"][max(0, k - m + 1)]
+                f["f_taker_" + nm] = round(sg * (tb / vv - 0.5), 4) if vv > 0 else None
+        j = int(np.searchsorted(F["dt"], t0, side="right")) - 1
+        if j >= 0:
+            for nm in ("e20", "e50", "e200"):
+                f["f_d_" + nm] = round(sg * (e / F[nm][j] - 1) * 100, 3)
+            f["f_d_slope20"] = round(sg * (F["e20"][j] / F["e20"][max(0, j - 5)] - 1) * 100, 3)
+        jw = int(np.searchsorted(F["wt"], t0, side="right")) - 1
+        if jw >= 0:
+            f["f_w_e10"] = round(sg * (e / F["we10"][jw] - 1) * 100, 3)
+        if F["fu_t"] is not None:
+            q = int(np.searchsorted(F["fu_t"], t0, side="right")) - 1
+            if q >= 0:
+                f["f_funding"] = round(sg * F["fu"][q] * 1e4, 3)
+        if F["me"] is not None:
+            mt, oi, ls, tls = F["me"]
+            q = int(np.searchsorted(mt, t0, side="right")) - 1
+            q0 = int(np.searchsorted(mt, t0 - 1440, side="right")) - 1
+            if q >= 0 and q0 >= 0 and oi[q0] > 0:
+                f["f_oi24"] = round((oi[q] / oi[q0] - 1) * 100, 3)
+                f["f_ls"] = round(float(ls[q]), 3)
+                f["f_ls_sg"] = round(sg * (np.log(ls[q]) if ls[q] > 0 else 0), 3)
+        for tf in ("15m", "1H", "4H", "12H"):
+            A = F["D"][tf]
+            q = int(np.searchsorted(A["t"], t0, side="right")) - 1
+            if q >= 0:
+                f["f_wt_" + tf] = round(sg * float(A["w"][q]), 1)
+        f["f_age"] = int(t0 - x["start"])
+        f["f_hour"] = int(pd.Timestamp(t0 * 60_000_000_000, tz="UTC").hour)
+        f["f_wday"] = int(pd.Timestamp(t0 * 60_000_000_000, tz="UTC").weekday())
+        f["f_ntf"] = len(x["tfs"])
+        return f
+    except Exception as ex_:
+        return {"f_err": str(ex_)[:80]}
+
+
 def run(arg):
     sym, year = arg.split(":")
     year = int(year)
@@ -465,6 +545,7 @@ def run(arg):
         nm, near, life = NEAR_MODE, NEAR, LIFE
         use_ctx, gate, opp = 0, 1, 0
         tr = run_engine(D, DD, atr_at, bias_at, use_ctx, a, gate, opp)
+        FX = feat_ctx(m1, d1, fund, met, D, atr_at)
         n = 0
         for x in tr:
             if not (a <= x["t0"] < b):
@@ -486,5 +567,5 @@ def run(arg):
                                     "fee": round(FEE * e / R, 4), "risk%": round(R / e * 100, 4),
                                     "obst_R": x["obst_R"], "obst_tf": x["obst_tf"],
                                     "mfe": round(float(fav.max()), 3) if len(fav) else 0.0,
-                                    "r_stoponly": round(r_stoponly, 4), **mg}, ensure_ascii=False), flush=True)
+                                    "r_stoponly": round(r_stoponly, 4), **mg, **feat_at(FX, x)}, ensure_ascii=False), flush=True)
         print("DONE", sym, year, "ctx", use_ctx, n, f"{time.time() - t_start:.0f}c", flush=True)
