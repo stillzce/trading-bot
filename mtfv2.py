@@ -380,6 +380,43 @@ def engine_gen(D, DD, atr_at, bias_at, use_ctx, t_from, gate=0, opp=0):
                     setup[sg] = None
                     break
 
+def manage_variants(sg, e, R, hh, ll, cc, n_orig, r_orig):
+    """Альтернативний супровід тієї ж угоди по хвилинках (у R). Повертає словник варіантів.
+    be1     — як зараз, але після +1R стоп у беззбиток
+    hold_be — без швидкого виходу: стоп, після +1R беззбиток, максимум 10 днів
+    trail2/trail3 — без швидкого виходу: після +1R стоп тягнеться на 2R / 3R нижче максимуму
+    half2   — половина на +2R, решта як hold_be"""
+    if len(hh) == 0:
+        return {"r_be1": round(r_orig, 4), "r_hold_be": round(r_orig, 4), "r_trail2": round(r_orig, 4),
+                "r_trail3": round(r_orig, 4), "r_half2": round(r_orig, 4)}
+    hi = ((hh - e) if sg == 1 else (e - ll)) / R
+    lo = ((ll - e) if sg == 1 else (e - hh)) / R
+    last = sg * (cc[-1] - e) / R
+    M = np.maximum.accumulate(hi)
+    Mp = np.r_[-1e9, M[:-1]]  # максимум до поточної хвилини
+
+    def run_stop(level, end, fallback):
+        hit = np.flatnonzero(lo[:end] <= level[:end])
+        return float(level[hit[0]]) if len(hit) else fallback
+
+    be_lvl = np.where(Mp >= 1, 0.0, -1.0)
+    out = {}
+    n1 = max(1, min(n_orig, len(lo)))
+    out["r_be1"] = run_stop(be_lvl, n1, r_orig)
+    hold = run_stop(be_lvl, len(lo), last)
+    out["r_hold_be"] = hold
+    for d in (2, 3):
+        lvl = np.where(Mp >= 1, np.maximum(0.0, Mp - d), -1.0)
+        out[f"r_trail{d}"] = run_stop(lvl, len(lo), last)
+    k2 = np.flatnonzero(hi >= 2)
+    stop_hit = np.flatnonzero(lo <= be_lvl)
+    if len(k2) and (not len(stop_hit) or k2[0] < stop_hit[0] or (k2[0] == stop_hit[0] and False)):
+        out["r_half2"] = 0.5 * 2 + 0.5 * hold
+    else:
+        out["r_half2"] = hold
+    return {k: round(float(v), 4) for k, v in out.items()}
+
+
 def run(arg):
     sym, year = arg.split(":")
     year = int(year)
@@ -443,10 +480,11 @@ def run(arg):
             hh, ll = H[i0:j_end], L[i0:j_end]
             hit = np.flatnonzero((ll <= x["stop"]) if sg == 1 else (hh >= x["stop"]))
             r_stoponly = -1.0 if len(hit) else sg * (D["1m"]["c"][min(j_end, len(T1)) - 1] - e) / R
+            mg = manage_variants(sg, e, R, H[i0:j_end], L[i0:j_end], D["1m"]["c"][i0:j_end], i1 - i0, r)
             print("V2", json.dumps({"sym": sym, "ctx": use_ctx, "gate": gate, "opp": opp, "life": life or 0, "near": near, "nm": nm, "early": early, "oc": oc, "tst": tst, "kind": x.get("kind", "закріп")[:6], "t0": x["t0"], "t1": x["t1"], "sg": sg, "ftf": x["ftf"],
                                     "tmin": x["tmin"], "tfs": x["tfs"], "how": x["how"], "r": round(r, 4),
                                     "fee": round(FEE * e / R, 4), "risk%": round(R / e * 100, 4),
                                     "obst_R": x["obst_R"], "obst_tf": x["obst_tf"],
                                     "mfe": round(float(fav.max()), 3) if len(fav) else 0.0,
-                                    "r_stoponly": round(r_stoponly, 4)}, ensure_ascii=False), flush=True)
+                                    "r_stoponly": round(r_stoponly, 4), **mg}, ensure_ascii=False), flush=True)
         print("DONE", sym, year, "ctx", use_ctx, n, f"{time.time() - t_start:.0f}c", flush=True)
