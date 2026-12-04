@@ -159,7 +159,7 @@ def run(arg):
             continue
         seg_m = nym[s0:s1 + 1]
         for on, om in opens.items():
-            oi_ = np.flatnonzero(seg_m >= om)
+            oi_ = np.flatnonzero(((seg_m - 1020) % 1440) >= (om - 1020) % 1440)
             if not len(oi_):
                 continue
             a = s0 + oi_[0]
