@@ -94,7 +94,15 @@ def run(arg):
     m1 = m1[m1.index + pd.Timedelta(minutes=1) <= now.floor("min")][["open", "high", "low", "close"]]
     n = len(m1)
     H, L, C = m1.high.to_numpy(), m1.low.to_numpy(), m1.close.to_numpy()
-    A = {tf: tf_arrays(m1, tf) for tf in TFS}
+    A = {tf: tf_arrays(m1, tf) for tf in TFS + [240]}
+    # WT останнього закритого бару кожного ТФ на кожній хвилині — для каскадної інвалідації (ідея Богдана 05.12)
+    WTM = {}
+    for tf, a in A.items():
+        arr = np.full(n, np.nan, np.float32)
+        ie = a["iend"]
+        ok = ie >= 0
+        arr[ie[ok]] = a["wt"][ok]
+        WTM[tf] = pd.Series(arr).ffill().to_numpy()
     # на кожній хвилині — які ТФ закрили бар і який номер бару
     closes = {}
     for tf in TFS:
@@ -144,18 +152,35 @@ def run(arg):
                     return side * (C[j] - e) / R, j
         return side * (C[j] - e) / R, j
 
-    VARS = ["full", "nofvg", "cap60", "st_s", "r2"]
+    VARS = ["full", "nofvg", "st_s", "r2"]
     sample = []
     for S in TFS:
       a = A[S]
       ent0 = [x for x in entries(a, S) if a["t"][x[0]] >= t_cut and a["iend"][x[0]] >= 0]
       # стоп: за екстремумом (ext) або k×ATR14 ТФ сигналу від ціни входу (ідея Богдана 05.12)
-      for smode in ("ext", "atr1", "atr1.5", "atr2"):
+      higher = [t for t in TFS + [240] if t > S]
+      for filt in ("none", "casc", "block", "casc_block"):
+       # block: сигнал невалідний, якщо на будь-якому старшому ТФ WT у протилежній зоні (для лонга ≥ 60, для шорта ≤ −60)
+       # need: до того ж хоча б один старший ТФ у тій самій зоні (для лонга ≤ −60 — «діп» старшого ТФ)
+       def okf(k, sd):
+           if filt == "none":
+               return True
+           i0 = int(a["iend"][k])
+           w = [WTM[t][i0] for t in higher]
+           # casc: старший ТФ теж у цій зоні (для лонга WT ≤ −60) → сигнал молодшого ТФ невалідний, грає старший
+           if "casc" in filt and any(x == x and sd * x <= -60 for x in w):
+               return False
+           # block: старший ТФ у протилежній зоні
+           if "block" in filt and any(x == x and sd * x >= 60 for x in w):
+               return False
+           return True
+       entF = [x for x in ent0 if okf(x[0], x[1])]
+       for smode in ("ext", "atr1.5"):
         if smode == "ext":
-            ent = ent0
+            ent = entF
         else:
             km = float(smode[3:])
-            ent = [(k, sd, e, e - sd * km * a["atr14"][k]) for (k, sd, e, _) in ent0]
+            ent = [(k, sd, e, e - sd * km * a["atr14"][k]) for (k, sd, e, _) in entF]
         for var in VARS:
             rows = []
             busy = -1
@@ -166,14 +191,14 @@ def run(arg):
                 r, j = sim(side, i0, e, stop, S, var)
                 busy = j
                 rows.append((i0, side, r, abs(e - stop) / e, j - i0))
-                if var == "full" and smode == "ext" and S in (3, 5) and i0 > n - 3 * 1440:
+                if var == "nofvg" and smode == "ext" and filt == "casc" and S in (3, 5, 15) and i0 > n - 3 * 1440:
                     sample.append((S, str(m1.index[i0]), side, round(e, 1), round(stop, 1), str(m1.index[j]), round(r, 2)))
             if not rows:
                 continue
             R_ = np.array([x[2] for x in rows])
             sp = np.array([x[3] for x in rows])
             half = np.array([x[0] for x in rows]) >= n // 2
-            out = {"S": S, "stop": smode, "var": var, "n": len(rows), "stop_med%": round(float(np.median(sp) * 100), 3),
+            out = {"S": S, "filt": filt, "stop": smode, "var": var, "n": len(rows), "stop_med%": round(float(np.median(sp) * 100), 3),
                    "hold_med_min": int(np.median([x[4] for x in rows])), "longs": int(sum(1 for x in rows if x[1] == 1))}
             for fee in FEES:
                 rf = R_ - fee / sp
