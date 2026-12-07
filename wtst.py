@@ -88,9 +88,17 @@ def run(arg):
     sym = p[0]
     days = int(p[1]) if len(p) > 1 and p[1] else 730
     t0 = time.time()
-    import mtffeat
+    only = p[2] if len(p) > 2 else ""  # напр. "S5" — лише ТФ сигналу M5 (тест на золоті 08.12)
     now = pd.Timestamp.now(tz="UTC")
-    m1, _, _ = mtffeat.load(sym, now - pd.Timedelta(days=days + 10), now, now)
+    fees = FEES
+    if sym.endswith("USDT"):
+        import mtffeat
+        m1, _, _ = mtffeat.load(sym, now - pd.Timedelta(days=days + 10), now, now)
+    else:
+        from wtx import load_any
+        m1, cost = load_any(sym)
+        m1 = m1[m1.index >= now - pd.Timedelta(days=days + 10)]
+        fees = (cost,)
     m1 = m1[m1.index + pd.Timedelta(minutes=1) <= now.floor("min")][["open", "high", "low", "close"]]
     n = len(m1)
     H, L, C = m1.high.to_numpy(), m1.low.to_numpy(), m1.close.to_numpy()
@@ -112,7 +120,50 @@ def run(arg):
     t_cut = now - pd.Timedelta(days=days)
     print("DATA", sym, n, m1.index[0], m1.index[-1], f"{time.time() - t0:.0f}c", flush=True)
 
+    def near_fvg(a, k, side):
+        """Найближчий незаповнений FVG у наш бік на ТФ до бару k (останні 40 барів)."""
+        h, l, c = a["h"], a["l"], a["c"]
+        best = None
+        for m in range(max(2, k - 40), k + 1):
+            if side == 1 and l[m] > h[m - 2]:
+                lo, hi = h[m - 2], l[m]
+                if c[m:k + 1].min() >= lo and hi <= c[k] and (best is None or hi > best[1]):
+                    best = (lo, hi)
+            if side == -1 and h[m] < l[m - 2]:
+                lo, hi = h[m], l[m - 2]
+                if c[m:k + 1].max() <= hi and lo >= c[k] and (best is None or lo < best[0]):
+                    best = (lo, hi)
+        return best
+
+    def sim_x(side, i0, e, stop, var):
+        """Супровід 08.12: ведемо від протилежного екстремуму WT на M1/M3/M5/M15/M30 (найстарший, що дав);
+        протилежний екстремум WT на H1 — закриваємо; x_fvg: після екстремуму найближчий FVG у наш бік ТФ супроводу
+        перекрили закриттям — закриваємо."""
+        mg, zone = 0, None
+        j = i0
+        while j < min(n - 1, i0 + MAXH):
+            j += 1
+            if (side == -1 and H[j] >= stop) or (side == 1 and L[j] <= stop):
+                return -1.0, j
+            for tf, k in closes.get(j, ()):
+                a = A[tf]
+                opp = (side == -1 and a["wt"][k] <= -60) or (side == 1 and a["wt"][k] >= 60)
+                if tf == 60:
+                    if opp:
+                        return side * (C[j] - e) / abs(e - stop), j
+                    continue
+                if opp and tf >= mg:
+                    mg = tf
+                    if var == "x_fvg":
+                        zone = near_fvg(a, k, side)
+                if var == "x_fvg" and tf == mg and zone is not None:
+                    if (side == 1 and a["c"][k] < zone[0]) or (side == -1 and a["c"][k] > zone[1]):
+                        return side * (C[j] - e) / abs(e - stop), j
+        return side * (C[j] - e) / abs(e - stop), j
+
     def sim(side, i0, e, stop, S, var):
+        if var.startswith("x_"):
+            return sim_x(side, i0, e, stop, var)
         R = abs(e - stop)
         cap = 60 if var == "cap60" else S
         mg = 1
@@ -153,13 +204,17 @@ def run(arg):
         return side * (C[j] - e) / R, j
 
     VARS = ["full", "nofvg", "st_s", "r2"]
+    sig_tfs, filts = TFS, ("none", "casc", "block", "casc_block")
+    if only.startswith("S"):
+        sig_tfs, filts = [int(only[1:])], ("none",)
+        VARS = ["x_fvg", "x_only", "st_s", "r2"]
     sample = []
-    for S in TFS:
+    for S in sig_tfs:
       a = A[S]
       ent0 = [x for x in entries(a, S) if a["t"][x[0]] >= t_cut and a["iend"][x[0]] >= 0]
       # стоп: за екстремумом (ext) або k×ATR14 ТФ сигналу від ціни входу (ідея Богдана 05.12)
       higher = [t for t in TFS + [240] if t > S]
-      for filt in ("none", "casc", "block", "casc_block"):
+      for filt in filts:
        # block: сигнал невалідний, якщо на будь-якому старшому ТФ WT у протилежній зоні (для лонга ≥ 60, для шорта ≤ −60)
        # need: до того ж хоча б один старший ТФ у тій самій зоні (для лонга ≤ −60 — «діп» старшого ТФ)
        def okf(k, sd):
@@ -191,7 +246,7 @@ def run(arg):
                 r, j = sim(side, i0, e, stop, S, var)
                 busy = j
                 rows.append((i0, side, r, abs(e - stop) / e, j - i0))
-                if var == "nofvg" and smode == "ext" and filt == "casc" and S in (3, 5, 15) and i0 > n - 3 * 1440:
+                if (var == "x_fvg" or (var == "nofvg" and filt == "casc" and S in (3, 5, 15))) and smode == "ext" and i0 > n - 5 * 1440:
                     sample.append((S, str(m1.index[i0]), side, round(e, 1), round(stop, 1), str(m1.index[j]), round(r, 2)))
             if not rows:
                 continue
@@ -200,7 +255,7 @@ def run(arg):
             half = np.array([x[0] for x in rows]) >= n // 2
             out = {"S": S, "filt": filt, "stop": smode, "var": var, "n": len(rows), "stop_med%": round(float(np.median(sp) * 100), 3),
                    "hold_med_min": int(np.median([x[4] for x in rows])), "longs": int(sum(1 for x in rows if x[1] == 1))}
-            for fee in FEES:
+            for fee in fees:
                 rf = R_ - fee / sp
                 w = rf > 0
                 out[f"f{fee}"] = [round(float(w.mean()), 3), round(float(rf.sum()), 1),
@@ -211,9 +266,12 @@ def run(arg):
             # угоди зі стопом ≥ 0.3% (комісія менш вбивча)
             big = sp >= 0.003
             if big.sum() >= 20:
-                rf = R_[big] - FEES[0] / sp[big]
+                rf = R_[big] - fees[0] / sp[big]
                 out["stop>=0.3%"] = [int(big.sum()), round(float((rf > 0).mean()), 3), round(float(rf.sum()), 1),
                                      round(float(rf[rf > 0].sum() / max(-rf[rf <= 0].sum(), 1e-9)), 2)]
+            yrs = pd.DatetimeIndex(m1.index[[x[0] for x in rows]]).year
+            out["years"] = {int(y): [int((yrs == y).sum()), round(float(((R_ - fees[0] / sp)[yrs == y] > 0).mean()), 2),
+                                     round(float((R_ - fees[0] / sp)[yrs == y].sum()), 1)] for y in sorted(set(yrs))}
             print("WTST", json.dumps(out, separators=(",", ":")), flush=True)
     for s in sample[-12:]:
         print("WTSAMPLE", json.dumps(s, ensure_ascii=False), flush=True)
