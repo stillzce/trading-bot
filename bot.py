@@ -2535,6 +2535,9 @@ def main():
     elif mode == "zoo":
         import zoo
         zoo.run(arg)
+    elif mode == "gsw":
+        import gsw
+        gsw.run(arg)
     elif mode == "gday":
         import gday
         gday.run(arg)
