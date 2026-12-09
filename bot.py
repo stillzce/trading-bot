@@ -2535,6 +2535,9 @@ def main():
     elif mode == "zoo":
         import zoo
         zoo.run(arg)
+    elif mode == "wtrev":
+        import wtrev
+        wtrev.run(arg)
     elif mode == "fvfill":
         import fvfill
         fvfill.run(arg)
