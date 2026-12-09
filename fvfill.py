@@ -92,6 +92,10 @@ def run(arg):
                                     pcls = "-" if v == 1 else ("prev_shallow" if prev < 0.5 else ("prev_deep" if prev < 1 else "prev_wick"))
                                     vv = "v1" if v == 1 else ("v2" if v == 2 else "v3+")
                                     add(f"{vv}|{cls}", k, dr, top, bot)
+                                    # детальна глибина (перевірка 25/50/75%, 09.12)
+                                    dcl = "wick" if depth >= 1 else ("d00-25" if depth < 0.25 else "d25-50" if depth < 0.5 else "d50-75" if depth < 0.75 else "d75-100")
+                                    add(f"all|{dcl}", k, dr, top, bot)
+                                    add(f"{'first' if v == 1 else 'retest'}|{dcl}", k, dr, top, bot)
                                     if v >= 2:
                                         add(f"retest|{pcls}", k, dr, top, bot)
                                         add(f"retest|{pcls}|now_{cls}", k, dr, top, bot)
