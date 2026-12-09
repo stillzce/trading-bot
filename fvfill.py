@@ -57,6 +57,18 @@ def run(arg):
         from wtx import load_any
         m1, _ = load_any(sym)
         m1 = m1[m1.index >= now - pd.Timedelta(days=days + 5)]
+    if len(p) > 2 and p[2] == "shuf":
+        # фон: перемішуємо хвилинні свічки (дохідність і форма), структура ринку зникає, волатильність та сама
+        rng = np.random.default_rng(7)
+        o_, h_, l_, c_ = (m1[k].to_numpy() for k in ("open", "high", "low", "close"))
+        prev = np.r_[o_[0], c_[:-1]]
+        rel = np.c_[np.log(o_ / prev), np.log(h_ / prev), np.log(l_ / prev), np.log(c_ / prev)]
+        rel = rel[rng.permutation(len(rel))]
+        cc = c_[0] * np.exp(np.cumsum(rel[:, 3]))
+        pv = np.r_[c_[0], cc[:-1]]
+        m1 = pd.DataFrame({"open": pv * np.exp(rel[:, 0]), "high": pv * np.exp(rel[:, 1]), "low": pv * np.exp(rel[:, 2]),
+                           "close": cc}, index=m1.index)
+        sym = sym + "_shuf"
     print("DATA", sym, len(m1), m1.index[0], m1.index[-1], f"{time.time() - t0:.0f}c", flush=True)
     for tf in TFS:
         b = m1.resample(f"{tf}min").agg({"open": "first", "high": "max", "low": "min", "close": "last"}).dropna()
