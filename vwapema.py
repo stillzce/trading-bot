@@ -100,8 +100,8 @@ def simulate(b, ema, vwap, atr, exitk, stopk, win, cost, entryk="cross", keep_op
             if px is not None:
                 trades.append((t0, pos, e, px, risk))
                 pos = 0
-        if sess[i] != sess[i - 1]:
-            armed = 0
+        if sess[i] != sess[i - 1] or not w[i]:
+            armed = 0  # перетин поза вікном/вчорашній не рахується — чекаємо новий усередині вікна
         elif d[i] * d[i - 1] < 0:
             armed = 1 if d[i] > 0 else -1
         go = 0
