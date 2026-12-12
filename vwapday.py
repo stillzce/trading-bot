@@ -55,9 +55,18 @@ def main(inst, day):
     ema, vwap, atr = vwapema.indicators(b)
     kyiv = "Europe/Kyiv"
     last = b.index[-1] + pd.Timedelta(minutes=3)
+    dd = ema - vwap
+    today = (b.index >= frm)
+    gaps = b.index.to_series().diff().dt.total_seconds().div(60)
+    big = gaps[gaps > 3]
+    crosses = int(((dd[1:] * dd[:-1]) < 0)[today[1:]].sum())
+    diag = (f"Діагностика: свічок {len(b)} ({b.index[0].tz_convert('Europe/Kyiv'):%d.%m %H:%M} — "
+            f"{b.index[-1].tz_convert('Europe/Kyiv'):%d.%m %H:%M} Києва), пропусків >3 хв: {len(big)}"
+            + (f" (найбільший {big.max():.0f} хв о {big.idxmax().tz_convert('Europe/Kyiv'):%H:%M})" if len(big) else "")
+            + f", перетинів EMA9/VWAP за день: {crosses}.")
     lines = [f"# EMA9 × VWAP, {inst}, M3, {day} (UTC-день, VWAP з 00:00 UTC)", "",
              f"Дані OKX, закриті свічки до {last.tz_convert(kyiv):%H:%M} Києва. Комісія {FEE * 100:.1f}% на угоду (taker 0.05% × 2). "
-             "Вхід — правило з відео (після перетину свічка закрилась за EMA9 і VWAP), вихід — закриття свічки за EMA9, стоп 1.5×ATR(14).", ""]
+             "Вхід — правило з відео (після перетину свічка закрилась за EMA9 і VWAP), вихід — закриття свічки за EMA9, стоп 1.5×ATR(14).", "", diag, ""]
     for win, title in (("all", "Цілодобово"), ("ny", "Лише сесія Нью-Йорка (16:30–23:00 Києва)")):
         t = vwapema.simulate(b, ema, vwap, atr, "close", "atr", win, FEE, "confirm", keep_open=True)
         lines += [f"## {title}", ""]
