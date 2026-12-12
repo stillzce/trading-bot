@@ -1,0 +1,59 @@
+name: vwapema-backtest
+
+# Разовий бектест EMA9 × VWAP (M3) на EURUSD, GBPUSD, XAUUSD.
+# Запускається, коли змінюється vwapema.py або цей файл, і комітить результат у results/vwapema.md.
+on:
+  push:
+    paths:
+      - vwapema.py
+      - .github/workflows/vwapema.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: vwapema
+  cancel-in-progress: true
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: Кеш EURUSD
+        uses: actions/cache/restore@v4
+        with:
+          path: duka_cache
+          key: duka-EURUSD-v1
+      - name: Кеш GBPUSD
+        uses: actions/cache/restore@v4
+        with:
+          path: duka_cache
+          key: duka-GBPUSD-v1
+      - name: Кеш XAUUSD
+        uses: actions/cache/restore@v4
+        with:
+          path: duka_cache
+          key: duka-XAUUSD-v1
+
+      - name: Бектест
+        run: python vwapema.py EURUSD GBPUSD XAUUSD
+
+      - name: Закомітити результат
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add results/vwapema.md
+          git commit -m "vwapema: результат бектесту" || exit 0
+          git pull --rebase origin "${GITHUB_REF_NAME}"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
