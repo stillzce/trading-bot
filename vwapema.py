@@ -74,7 +74,7 @@ def indicators(b):
     return ema, vwap, atr
 
 
-def simulate(b, ema, vwap, atr, exitk, stopk, win, cost, entryk="cross"):
+def simulate(b, ema, vwap, atr, exitk, stopk, win, cost, entryk="cross", keep_open=False):
     o, h, l, c = (b[x].to_numpy() for x in ("open", "high", "low", "close"))
     sess = b["sess"].to_numpy()
     w = b["w_" + win].to_numpy()
@@ -122,6 +122,9 @@ def simulate(b, ema, vwap, atr, exitk, stopk, win, cost, entryk="cross"):
                 st = e - pos * risk
             else:
                 risk = np.nan
+    n_closed = len(trades)
+    if keep_open and pos:  # угода ще відкрита — рахуємо по останньому close
+        trades.append((t0, pos, e, c[-1], risk))
     if not trades:
         return None
     t = pd.DataFrame(trades, columns=["i", "dir", "entry", "exit", "risk"])
@@ -129,7 +132,7 @@ def simulate(b, ema, vwap, atr, exitk, stopk, win, cost, entryk="cross"):
     t["gross"] = t["dir"] * (t["exit"] - t["entry"]) / t["entry"]
     t["net"] = t["gross"] - cost
     t["R"] = t["net"] * t["entry"] / t["risk"]
-    t["bars"] = 0
+    t["open"] = np.arange(len(t)) >= n_closed
     return t
 
 
