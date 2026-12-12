@@ -1,6 +1,6 @@
 name: vwapema-backtest
 
-# Разовий бектест EMA9 × VWAP (M3) на EURUSD, GBPUSD, XAUUSD.
+# Разовий бектест EMA9 × VWAP (M3) на EURUSD, GBPUSD, XAUUSD, S&P 500, NASDAQ.
 # Запускається, коли змінюється vwapema.py або цей файл, і комітить результат у results/vwapema.md.
 on:
   push:
@@ -46,8 +46,19 @@ jobs:
           path: duka_cache
           key: duka-XAUUSD-v1
 
+      - name: Кеш USA500IDXUSD
+        uses: actions/cache/restore@v4
+        with:
+          path: duka_cache
+          key: duka-USA500IDXUSD-v1
+      - name: Кеш USATECHIDXUSD
+        uses: actions/cache/restore@v4
+        with:
+          path: duka_cache
+          key: duka-USATECHIDXUSD-v1
+
       - name: Бектест
-        run: python vwapema.py EURUSD GBPUSD XAUUSD
+        run: python vwapema.py
 
       - name: Закомітити результат
         run: |

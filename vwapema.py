@@ -7,6 +7,9 @@ EMA9 від close, VWAP анкер — сесія (форекс-день з 17:0
 обсяг — кількість тиків Dukascopy. Вхід — на закритті свічки з перетином.
 
 Варіанти:
+  вхід   cross   — на закритті свічки, де EMA9 перетнула VWAP
+         confirm — правило 2 з відео: після перетину чекаємо першу свічку, що ЗАКРИЛАСЬ вище EMA9 і вище VWAP
+                   (для шорту — нижче обох); один вхід на одне перетинання, протилежне перетинання скасовує очікування
   вихід  close — свічка ЗАКРИЛАСЬ по той бік EMA9 (вихід по close)
          wick  — тінь торкнулась EMA9 (вихід по EMA9)
   стоп   none  — без стопу
@@ -26,8 +29,9 @@ import pandas as pd
 
 import mtfx
 
-SYMS = ["EURUSD", "GBPUSD", "XAUUSD"]
-PIP = {"EURUSD": 1e-4, "GBPUSD": 1e-4, "XAUUSD": 0.1}  # пункт для звіту (золото — 10 центів)
+SYMS = ["EURUSD", "GBPUSD", "XAUUSD", "USA500IDXUSD", "USATECHIDXUSD"]
+# пункт для звіту: валюти 0.0001, золото $0.10, індекси 1 пункт
+PIP = {"EURUSD": 1e-4, "GBPUSD": 1e-4, "XAUUSD": 0.1, "USA500IDXUSD": 1.0, "USATECHIDXUSD": 1.0}
 
 
 def load(sym):
@@ -70,7 +74,7 @@ def indicators(b):
     return ema, vwap, atr
 
 
-def simulate(b, ema, vwap, atr, exitk, stopk, win, cost):
+def simulate(b, ema, vwap, atr, exitk, stopk, win, cost, entryk="cross"):
     o, h, l, c = (b[x].to_numpy() for x in ("open", "high", "low", "close"))
     sess = b["sess"].to_numpy()
     w = b["w_" + win].to_numpy()
@@ -78,6 +82,7 @@ def simulate(b, ema, vwap, atr, exitk, stopk, win, cost):
     d = ema - vwap
     trades = []  # (час входу, напрям, вхід, вихід, ризик або nan)
     pos = 0
+    armed = 0  # напрям перетинання, що чекає підтвердження (entryk=confirm)
     e = st = risk = 0.0
     t0 = 0
     for i in range(1, n):
@@ -95,8 +100,21 @@ def simulate(b, ema, vwap, atr, exitk, stopk, win, cost):
             if px is not None:
                 trades.append((t0, pos, e, px, risk))
                 pos = 0
-        if pos == 0 and w[i] and sess[i] == sess[i - 1] and d[i] * d[i - 1] < 0:
-            pos = 1 if d[i] > 0 else -1
+        if sess[i] != sess[i - 1]:
+            armed = 0
+        elif d[i] * d[i - 1] < 0:
+            armed = 1 if d[i] > 0 else -1
+        go = 0
+        if armed and pos == 0 and w[i]:
+            if entryk == "cross":
+                go = armed if d[i] * d[i - 1] < 0 else 0
+                if not go:
+                    armed = 0  # cross: тільки на свічці перетину
+            elif (armed == 1 and c[i] > ema[i] and c[i] > vwap[i]) or (armed == -1 and c[i] < ema[i] and c[i] < vwap[i]):
+                go = armed
+        if go:
+            armed = 0
+            pos = go
             e = c[i]
             t0 = i
             if stopk == "atr":
@@ -151,8 +169,8 @@ def main(syms):
     os.makedirs("results", exist_ok=True)
     lines = ["# EMA9 × VWAP на M3 (рилс @austin.daytrades) — бектест", "",
              f"Згенеровано {pd.Timestamp.now(tz='UTC'):%Y-%m-%d %H:%M} UTC. Дані Dukascopy M1 → M3. "
-             "Витрати: EURUSD 0.01%, GBPUSD 0.015%, XAUUSD 0.03% ціни на угоду. "
-             "Пункт: валюти 0.0001, золото $0.10.", ""]
+             "Витрати: EURUSD 0.01%, GBPUSD 0.015%, XAUUSD 0.03%, індекси 0.02% ціни на угоду. "
+             "Пункт: валюти 0.0001, золото $0.10, індекси 1 пункт. Вихід завжди — закриття свічки за EMA9.", ""]
     for sym in syms:
         t1 = time.time()
         m1 = load(sym)
@@ -162,26 +180,27 @@ def main(syms):
         pip = PIP[sym]
         print("DATA", sym, len(m1), "M1 →", len(b), "M3", b.index[0], b.index[-1], flush=True)
         lines += [f"## {sym}", f"Період {b.index[0]:%Y-%m-%d} — {b.index[-1]:%Y-%m-%d}", "",
-                  "| вихід | стоп | вікно | угод | /день | win% | PF | PF без витрат | сер., п. | сума, п. | сер. R | сума R | макс DD, R |",
+                  "| вхід | стоп | вікно | угод | /день | win% | PF | PF без витрат | сер., п. | сума, п. | сер. R | сума R | макс DD, R |",
                   "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
         best = None
-        for exitk in ("close", "wick"):
+        exitk = "close"
+        for entryk in ("cross", "confirm"):
             for stopk in ("none", "atr"):
                 for win in ("all", "ldn", "ny"):
-                    t = simulate(b, ema, vwap, atr, exitk, stopk, win, cost)
+                    t = simulate(b, ema, vwap, atr, exitk, stopk, win, cost, entryk)
                     if t is None:
                         continue
                     s = stats(t, pip, b["close"].iloc[-1])
                     rr = (f"{s['сер. R']:+.3f} | {s['сума R']:+.0f} | {s['макс. просідання R']:.0f}"
                           if "сер. R" in s else "– | – | –")
-                    lines.append(f"| {exitk} | {stopk} | {win} | {s['угод']} | {s['угод/день']:.1f} | "
+                    lines.append(f"| {entryk} | {stopk} | {win} | {s['угод']} | {s['угод/день']:.1f} | "
                                  f"{s['виграшних %']:.0f}% | {s['PF']:.2f} | {s['PF без витрат']:.2f} | "
                                  f"{s['сер. угода, п.']:+.2f} | {s['сума, п.']:+.0f} | {rr} |")
-                    print(sym, exitk, stopk, win, {k: round(v, 3) for k, v in s.items()}, flush=True)
-                    if exitk == "close" and stopk == "atr" and win == "ny":
+                    print(sym, entryk, stopk, win, {k: round(v, 3) for k, v in s.items()}, flush=True)
+                    if entryk == "confirm" and stopk == "atr" and win == "ny":
                         best = t
         if best is not None:
-            lines += ["", f"По роках — базовий варіант як в оригіналі (close, стоп ATR, вікно NY):", "",
+            lines += ["", f"По роках — варіант з відео (confirm, вихід по close за EMA9, стоп ATR, вікно NY):", "",
                       "| рік | угод | win% | PF | сума, п. |", "|---|---|---|---|---|"] + yearly(best, pip)
         lines.append("")
         print(sym, "готово за", round(time.time() - t1), "с", flush=True)
