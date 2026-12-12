@@ -10,7 +10,8 @@ EMA9 від close, VWAP анкер — сесія (форекс-день з 17:0
   вхід   cross   — на закритті свічки, де EMA9 перетнула VWAP
          confirm — правило 2 з відео: після перетину чекаємо першу свічку, що ЗАКРИЛАСЬ вище EMA9 і вище VWAP
                    (для шорту — нижче обох); один вхід на одне перетинання, протилежне перетинання скасовує очікування
-  вихід  close — свічка ЗАКРИЛАСЬ по той бік EMA9 (вихід по close)
+  вихід  close — свічка ЗАКРИЛАСЬ по той бік EMA9 (вихід по close) — як у відео
+         vwap  — свічка ЗАКРИЛАСЬ по той бік VWAP (вихід по close) — варіант Богдана
          wick  — тінь торкнулась EMA9 (вихід по EMA9)
   стоп   none  — без стопу
          atr   — стоп 1.5×ATR(14) M3 (замінник «-25…-30% премії»)
@@ -29,25 +30,32 @@ import pandas as pd
 
 import mtfx
 
-SYMS = ["EURUSD", "GBPUSD", "XAUUSD", "USA500IDXUSD", "USATECHIDXUSD"]
+SYMS = ["EURUSD", "GBPUSD", "XAUUSD", "USA500IDXUSD", "USATECHIDXUSD", "BTCUSDT"]
 # пункт для звіту: валюти 0.0001, золото $0.10, індекси 1 пункт
-PIP = {"EURUSD": 1e-4, "GBPUSD": 1e-4, "XAUUSD": 0.1, "USA500IDXUSD": 1.0, "USATECHIDXUSD": 1.0}
+PIP = {"EURUSD": 1e-4, "GBPUSD": 1e-4, "XAUUSD": 0.1, "USA500IDXUSD": 1.0, "USATECHIDXUSD": 1.0, "BTCUSDT": 1.0}
+COST = {**mtfx.COST, "BTCUSDT": 0.001}  # BTC: ф'ючерс Binance, taker 0.05% × 2
 
 
 def load(sym):
     now = pd.Timestamp.now(tz="UTC")
-    m1, _, _ = mtfx.load(sym, pd.Timestamp("2019-10-01", tz="UTC"), now, now)
+    frm = pd.Timestamp("2019-10-01", tz="UTC")
+    if sym.endswith("USDT"):  # крипта — хвилинки Binance Futures (архів data.binance.vision)
+        import mtffeat
+        m1, _, _ = mtffeat.load(sym, frm, now, now)
+    else:
+        m1, _, _ = mtfx.load(sym, frm, now, now)
     m1 = m1[m1.index + pd.Timedelta(minutes=1) <= now.floor("min")]
     return m1[["open", "high", "low", "close", "volume"]]
 
 
-def bars3(m1):
+def bars3(m1, crypto=False):
     b = m1.resample("3min", label="left", closed="left").agg(
         {"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}).dropna()
     ny = b.index.tz_convert("America/New_York")
     ldn = b.index.tz_convert("Europe/London")
     # форекс-день: з 17:00 Нью-Йорка
-    b["sess"] = (ny - pd.Timedelta(hours=17)).normalize().tz_localize(None).values.astype("datetime64[D]").astype(np.int64)
+    day0 = b.index if crypto else (ny - pd.Timedelta(hours=17))  # крипта: день з 00:00 UTC (як у TradingView)
+    b["sess"] = day0.normalize().tz_localize(None).values.astype("datetime64[D]").astype(np.int64)
     nym = ny.hour * 60 + ny.minute
     lm = ldn.hour * 60 + ldn.minute
     b["w_ny"] = (nym >= 570) & (nym < 960)
@@ -94,6 +102,8 @@ def simulate(b, ema, vwap, atr, exitk, stopk, win, cost, entryk="cross", keep_op
             elif stopk == "atr" and (l[i] <= st if pos == 1 else h[i] >= st):
                 px = (min(o[i], st) if pos == 1 else max(o[i], st))
             elif exitk == "close" and (c[i] < ema[i] if pos == 1 else c[i] > ema[i]):
+                px = c[i]
+            elif exitk == "vwap" and (c[i] < vwap[i] if pos == 1 else c[i] > vwap[i]):
                 px = c[i]
             elif exitk == "wick" and (l[i] <= ema[i] if pos == 1 else h[i] >= ema[i]):
                 px = (min(o[i], ema[i]) if pos == 1 else max(o[i], ema[i]))
@@ -173,21 +183,22 @@ def main(syms):
     lines = ["# EMA9 × VWAP на M3 (рилс @austin.daytrades) — бектест", "",
              f"Згенеровано {pd.Timestamp.now(tz='UTC'):%Y-%m-%d %H:%M} UTC. Дані Dukascopy M1 → M3. "
              "Витрати: EURUSD 0.01%, GBPUSD 0.015%, XAUUSD 0.03%, індекси 0.02% ціни на угоду. "
-             "Пункт: валюти 0.0001, золото $0.10, індекси 1 пункт. Вихід завжди — закриття свічки за EMA9.", ""]
+             "Пункт: валюти 0.0001, золото $0.10, індекси і BTC 1 пункт. Вхід — закриття свічки, де EMA9 перетнула VWAP. "
+             "Вихід: EMA9 — свічка закрилась за EMA9 (як у відео); VWAP — свічка закрилась за VWAP. BTC: VWAP з 00:00 UTC, комісія 0.1%.", ""]
     for sym in syms:
         t1 = time.time()
         m1 = load(sym)
-        b = bars3(m1)
+        b = bars3(m1, crypto=sym.endswith("USDT"))
         ema, vwap, atr = indicators(b)
-        cost = mtfx.COST[sym]
+        cost = COST[sym]
         pip = PIP[sym]
         print("DATA", sym, len(m1), "M1 →", len(b), "M3", b.index[0], b.index[-1], flush=True)
         lines += [f"## {sym}", f"Період {b.index[0]:%Y-%m-%d} — {b.index[-1]:%Y-%m-%d}", "",
-                  "| вхід | стоп | вікно | угод | /день | win% | PF | PF без витрат | сер., п. | сума, п. | сер. R | сума R | макс DD, R |",
+                  "| вихід | стоп | вікно | угод | /день | win% | PF | PF без витрат | сер., п. | сума, п. | сер. R | сума R | макс DD, R |",
                   "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
         best = None
-        exitk = "close"
-        for entryk in ("cross", "confirm"):
+        entryk = "cross"  # confirm дає ті самі угоди: свічка перетину завжди закривається за EMA9 і VWAP
+        for exitk in ("close", "vwap"):
             for stopk in ("none", "atr"):
                 for win in ("all", "ldn", "ny"):
                     t = simulate(b, ema, vwap, atr, exitk, stopk, win, cost, entryk)
@@ -196,14 +207,14 @@ def main(syms):
                     s = stats(t, pip, b["close"].iloc[-1])
                     rr = (f"{s['сер. R']:+.3f} | {s['сума R']:+.0f} | {s['макс. просідання R']:.0f}"
                           if "сер. R" in s else "– | – | –")
-                    lines.append(f"| {entryk} | {stopk} | {win} | {s['угод']} | {s['угод/день']:.1f} | "
+                    lines.append(f"| {'EMA9' if exitk == 'close' else 'VWAP'} | {stopk} | {win} | {s['угод']} | {s['угод/день']:.1f} | "
                                  f"{s['виграшних %']:.0f}% | {s['PF']:.2f} | {s['PF без витрат']:.2f} | "
                                  f"{s['сер. угода, п.']:+.2f} | {s['сума, п.']:+.0f} | {rr} |")
-                    print(sym, entryk, stopk, win, {k: round(v, 3) for k, v in s.items()}, flush=True)
-                    if entryk == "confirm" and stopk == "atr" and win == "ny":
+                    print(sym, exitk, stopk, win, {k: round(v, 3) for k, v in s.items()}, flush=True)
+                    if exitk == "vwap" and stopk == "none" and win == ("all" if sym.endswith("USDT") else "ny"):
                         best = t
         if best is not None:
-            lines += ["", f"По роках — варіант з відео (confirm, вихід по close за EMA9, стоп ATR, вікно NY):", "",
+            lines += ["", "По роках — вихід по закриттю за VWAP, без стопу, вікно " + ("цілодобово" if sym.endswith("USDT") else "NY") + ":", "",
                       "| рік | угод | win% | PF | сума, п. |", "|---|---|---|---|---|"] + yearly(best, pip)
         lines.append("")
         print(sym, "готово за", round(time.time() - t1), "с", flush=True)
