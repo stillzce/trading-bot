@@ -91,7 +91,7 @@ def chart(b, ema, vwap, t, inst, day):
 
 def main(inst, day):
     frm = pd.Timestamp(day, tz="UTC")
-    b = okx_3m(inst, frm - pd.Timedelta(hours=3), frm + pd.Timedelta(days=1))  # 3 год до — розігріти EMA
+    b = okx_3m(inst, frm - pd.Timedelta(hours=24), frm + pd.Timedelta(days=1))  # добу до — EMA9 тягнеться з учора
     print("DATA", inst, len(b), b.index[0], b.index[-1], flush=True)
     b["sess"] = (b.index.normalize().tz_localize(None).values.astype("datetime64[D]").astype(np.int64))
     ny = b.index.tz_convert("America/New_York")
@@ -101,6 +101,13 @@ def main(inst, day):
     ema, vwap, atr = vwapema.indicators(b)
     kyiv = "Europe/Kyiv"
     last = b.index[-1] + pd.Timedelta(minutes=3)
+    # перевірка: EMA9 з добою історії vs лише з 3 год історії — на старті дня мають збігатися
+    b3 = b[b.index >= frm - pd.Timedelta(hours=3)]
+    e3, _, _ = vwapema.indicators(b3)
+    k0 = b.index.get_indexer([frm])[0]
+    k3 = b3.index.get_indexer([frm])[0]
+    emachk = (f"EMA9 о 02:00 Києва: {ema[k0]:.2f} (історія з учора) vs {e3[k3]:.2f} (лише 3 год історії); "
+              f"о 02:30: {ema[k0 + 10]:.2f} vs {e3[k3 + 10]:.2f}.")
     dd = ema - vwap
     today = (b.index >= frm)
     gaps = b.index.to_series().diff().dt.total_seconds().div(60)
@@ -112,7 +119,7 @@ def main(inst, day):
             + f", перетинів EMA9/VWAP за день: {crosses}.")
     lines = [f"# EMA9 × VWAP, {inst}, M3, {day} (UTC-день, VWAP з 00:00 UTC)", "",
              f"Дані OKX, закриті свічки до {last.tz_convert(kyiv):%H:%M} Києва. Комісія {FEE * 100:.1f}% на угоду (taker 0.05% × 2). "
-             "Вхід — правило з відео (після перетину свічка закрилась за EMA9 і VWAP), вихід — закриття свічки за EMA9, стоп 1.5×ATR(14).", "", diag, ""]
+             "Вхід — правило з відео (після перетину свічка закрилась за EMA9 і VWAP), вихід — закриття свічки за EMA9, стоп 1.5×ATR(14).", "", diag, "", emachk, ""]
     for win, title in (("all", "Цілодобово"), ("ny", "Лише сесія Нью-Йорка (16:30–23:00 Києва)")):
         t = vwapema.simulate(b, ema, vwap, atr, "close", "atr", win, FEE, "confirm", keep_open=True)
         lines += [f"## {title}", ""]
