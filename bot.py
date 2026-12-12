@@ -2544,6 +2544,9 @@ def main():
     elif mode == "fvfill":
         import fvfill
         fvfill.run(arg)
+    elif mode == "fxdump":
+        import fxdump
+        fxdump.run(arg)
     elif mode == "fxday":
         import fxday
         fxday.run(arg)
