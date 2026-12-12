@@ -12,6 +12,7 @@ import requests
 import vwapema
 
 FEE = 0.001  # OKX taker 0.05% × 2 (вхід+вихід)
+EXIT = "vwap"  # вихід: свічка закрилась за VWAP (варіант Богдана); "close" — за EMA9, як у відео
 
 
 def okx_3m(inst, frm, to):
@@ -43,7 +44,7 @@ def okx_3m(inst, frm, to):
     return df[(df.index >= frm) & (df.index < to)][["open", "high", "low", "close", "volume"]]
 
 
-def exit_of(b, ema, atr, r):
+def exit_of(b, ema, atr, r, vwap=None, exitk="close", stopk="atr"):
     """Свічка виходу і причина (повторює логіку vwapema.simulate для вікна all)."""
     i0 = b.index.get_loc(r["time"])
     o, h, l, c = (b[x].to_numpy() for x in ("open", "high", "low", "close"))
@@ -51,10 +52,11 @@ def exit_of(b, ema, atr, r):
     for i in range(i0 + 1, len(b)):
         if b["sess"].iat[i] != b["sess"].iat[i - 1]:
             return b.index[i - 1], "кінець дня"
-        if (l[i] <= st) if r["dir"] == 1 else (h[i] >= st):
+        if stopk == "atr" and ((l[i] <= st) if r["dir"] == 1 else (h[i] >= st)):
             return b.index[i], "стоп 1.5×ATR"
-        if (c[i] < ema[i]) if r["dir"] == 1 else (c[i] > ema[i]):
-            return b.index[i], "свічка закрилась за EMA9"
+        line, nm = (vwap, "VWAP") if exitk == "vwap" else (ema, "EMA9")
+        if (c[i] < line[i]) if r["dir"] == 1 else (c[i] > line[i]):
+            return b.index[i], f"свічка закрилась за {nm}"
     return b.index[-1], "ще відкрита"
 
 
@@ -119,15 +121,19 @@ def main(inst, day):
             + f", перетинів EMA9/VWAP за день: {crosses}.")
     lines = [f"# EMA9 × VWAP, {inst}, M3, {day} (UTC-день, VWAP з 00:00 UTC)", "",
              f"Дані OKX, закриті свічки до {last.tz_convert(kyiv):%H:%M} Києва. Комісія {FEE * 100:.1f}% на угоду (taker 0.05% × 2). "
-             "Вхід — правило з відео (після перетину свічка закрилась за EMA9 і VWAP), вихід — закриття свічки за EMA9, стоп 1.5×ATR(14).", "", diag, "", emachk, ""]
+             "Вхід — закриття свічки, де EMA9 перетнула VWAP; вихід — свічка закрилась за "
+             + ("VWAP" if EXIT == "vwap" else "EMA9") + ", без стопу.", "", diag, "", emachk, ""]
     for win, title in (("all", "Цілодобово"), ("ny", "Лише сесія Нью-Йорка (16:30–23:00 Києва)")):
-        t = vwapema.simulate(b, ema, vwap, atr, "close", "atr", win, FEE, "confirm", keep_open=True)
+        t = vwapema.simulate(b, ema, vwap, atr, EXIT, "none", win, FEE, "cross", keep_open=True)
         lines += [f"## {title}", ""]
         if t is None:
             lines += ["Угод немає.", ""]
             continue
         t = t[t["time"] >= frm].copy()
-        t["exit_time"], t["why"] = zip(*[exit_of(b, ema, atr, r) for _, r in t.iterrows()]) if len(t) else ([], [])
+        if not len(t):
+            lines += ["Угод немає.", ""]
+            continue
+        t["exit_time"], t["why"] = zip(*[exit_of(b, ema, atr, r, vwap, EXIT, "none") for _, r in t.iterrows()]) if len(t) else ([], [])
         if win == "all":
             chart(b[b.index >= frm], ema[b.index >= frm], vwap[b.index >= frm], t, inst, day)
         lines += ["| # | вхід (Київ) | напрям | ціна входу | вихід (Київ) | ціна виходу | чому вихід | результат | після комісії |",
