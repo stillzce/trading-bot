@@ -43,6 +43,52 @@ def okx_3m(inst, frm, to):
     return df[(df.index >= frm) & (df.index < to)][["open", "high", "low", "close", "volume"]]
 
 
+def exit_of(b, ema, atr, r):
+    """Свічка виходу і причина (повторює логіку vwapema.simulate для вікна all)."""
+    i0 = b.index.get_loc(r["time"])
+    o, h, l, c = (b[x].to_numpy() for x in ("open", "high", "low", "close"))
+    st = r["entry"] - r["dir"] * r["risk"]
+    for i in range(i0 + 1, len(b)):
+        if b["sess"].iat[i] != b["sess"].iat[i - 1]:
+            return b.index[i - 1], "кінець дня"
+        if (l[i] <= st) if r["dir"] == 1 else (h[i] >= st):
+            return b.index[i], "стоп 1.5×ATR"
+        if (c[i] < ema[i]) if r["dir"] == 1 else (c[i] > ema[i]):
+            return b.index[i], "свічка закрилась за EMA9"
+    return b.index[-1], "ще відкрита"
+
+
+def chart(b, ema, vwap, t, inst, day):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    x = b.index.tz_convert("Europe/Kyiv").tz_localize(None)
+    fig, axes = plt.subplots(2, 1, figsize=(16, 11), gridspec_kw={"height_ratios": [1, 1]})
+    for ax, sl, title in ((axes[0], slice(None), "весь день"), (axes[1], slice(0, 50), "02:00–04:30 Києва крупно")):
+        xx, o, h, l, c = x[sl], *(b[k].to_numpy()[sl] for k in ("open", "high", "low", "close"))
+        wdt = pd.Timedelta(minutes=2)
+        for xi, oi, hi, li, ci in zip(xx, o, h, l, c):
+            col = "#26a69a" if ci >= oi else "#ef5350"
+            ax.vlines(xi, li, hi, color=col, lw=0.7)
+            ax.add_patch(plt.Rectangle((xi - wdt / 2, min(oi, ci)), wdt, max(abs(ci - oi), 1e-9), color=col))
+        ax.plot(xx, ema[sl], color="#1e40af", lw=1.3, label="EMA9 (close)")
+        ax.plot(xx, vwap[sl], color="#f59e0b", lw=1.6, label="VWAP дня (з 02:00 Києва, OHLC4)")
+        for _, r in t.iterrows():
+            et, xt = r["time"].tz_convert("Europe/Kyiv").tz_localize(None), r["exit_time"].tz_convert("Europe/Kyiv").tz_localize(None)
+            if et < xx[0] or et > xx[-1]:
+                continue
+            ax.scatter(et, r["entry"], marker="^" if r["dir"] == 1 else "v", s=120,
+                       color="#16a34a" if r["dir"] == 1 else "#dc2626", zorder=5)
+            if xt <= xx[-1]:
+                ax.scatter(xt, r["exit"], marker="x", s=100, color="black", zorder=5)
+        ax.set_title(f"{inst} M3 · {day} · {title} · ▲▼ вхід, × вихід")
+        ax.legend(loc="upper left")
+        ax.grid(alpha=0.25)
+    fig.tight_layout()
+    os.makedirs("results", exist_ok=True)
+    fig.savefig("results/vwapday.png", dpi=110)
+
+
 def main(inst, day):
     frm = pd.Timestamp(day, tz="UTC")
     b = okx_3m(inst, frm - pd.Timedelta(hours=3), frm + pd.Timedelta(days=1))  # 3 год до — розігріти EMA
@@ -73,12 +119,15 @@ def main(inst, day):
         if t is None:
             lines += ["Угод немає.", ""]
             continue
-        t = t[t["time"] >= frm]
-        lines += ["| # | вхід (Київ) | напрям | ціна входу | ціна виходу | результат | після комісії |",
-                  "|---|---|---|---|---|---|---|"]
+        t = t[t["time"] >= frm].copy()
+        t["exit_time"], t["why"] = zip(*[exit_of(b, ema, atr, r) for _, r in t.iterrows()]) if len(t) else ([], [])
+        if win == "all":
+            chart(b[b.index >= frm], ema[b.index >= frm], vwap[b.index >= frm], t, inst, day)
+        lines += ["| # | вхід (Київ) | напрям | ціна входу | вихід (Київ) | ціна виходу | чому вихід | результат | після комісії |",
+                  "|---|---|---|---|---|---|---|---|---|"]
         for k, (_, r) in enumerate(t.iterrows(), 1):
             lines.append(f"| {k} | {r['time'].tz_convert(kyiv):%H:%M} | {'лонг' if r['dir'] == 1 else 'шорт'} | {r['entry']:.1f} | "
-                         f"{r['exit']:.1f}{' (відкрита)' if r['open'] else ''} | {100 * r['gross']:+.2f}% | {100 * r['net']:+.2f}% |")
+                         f"{r['exit_time'].tz_convert(kyiv):%H:%M} | {r['exit']:.1f}{' (відкрита)' if r['open'] else ''} | {r['why']} | {100 * r['gross']:+.2f}% | {100 * r['net']:+.2f}% |")
         g, nn = t["gross"].to_numpy(), t["net"].to_numpy()
         pf = lambda x: (x[x > 0].sum() / -x[x < 0].sum()) if (x < 0).any() else float("inf")
         lines += ["", f"Угод: {len(t)}, прибуткових: {(nn > 0).sum()} ({100 * (nn > 0).mean():.0f}%). "
