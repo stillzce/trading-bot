@@ -2193,6 +2193,28 @@ def cache_label(sym):
 SRC_FOR_LABEL = None
 
 
+def wtst_check(src, arg):
+    """Звірка (лише лог, у Telegram нічого): які wtst-сигнали мали бути за період UTC «A~B» за поточними даними."""
+    a, b = arg.split("~")
+    t0, t1 = pd.Timestamp(a, tz="UTC"), pd.Timestamp(b, tz="UTC")
+    cache = BarCache(src)
+    for sym in SYMBOLS:
+        min_tf = src.min_tf(sym) if hasattr(src, "min_tf") else 1
+        for tf in WTST_TFS:
+            if TF_MIN[tf] < min_tf:
+                print(f"WCHK {sym} {tf} пропущено (дані від M{min_tf})")
+                continue
+            try:
+                df = cache.get(sym, tf)
+                print(f"WBARS {sym} {tf} {len(df)} {df.index[0] if len(df) else '-'} {df.index[-1] if len(df) else '-'}")
+                for i, side, ext, tz in wtst_signals(df):
+                    tc = df.index[i] + pd.Timedelta(minutes=TF_MIN[tf])
+                    if t0 <= tc <= t1:
+                        print(f"WCHK {sym} {tf} {side} {tc.tz_convert(LOCAL_TZ):%H:%M} @ {df['close'].iloc[i]}")
+            except Exception as e:
+                print(f"WCHK {sym} {tf} помилка {e}")
+
+
 def run_loop_wtst(src):
     """FX-бот (wtst): у будні WORK_START–WORK_END, лише сигнали в Telegram, без віртуальних угод і ранкового контексту."""
     global SRC_FOR_LABEL
@@ -2417,6 +2439,8 @@ def main():
         send_text("✅ Бот на зв'язку")
         return
     src = make_source()
+    if mode == "wtstcheck":
+        return wtst_check(src, arg)
     if OKX_DEMO and mode in ("loop", "once", "okx", "okxreset", "okxreport"):
         global TRADER
         from okx_trader import OkxDemoTrader
