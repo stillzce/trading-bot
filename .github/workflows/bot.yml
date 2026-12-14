@@ -77,6 +77,17 @@ jobs:
           path: state
           key: state-${{ github.run_id }}
 
+      - name: Продовжити роботу (GitHub часто пропускає розклад)
+        if: always() && (github.event_name == 'schedule' || inputs.mode == 'loop')
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          H=$(TZ=Europe/Kyiv date +%H%M); D=$(TZ=Europe/Kyiv date +%u)
+          if [ "$D" -le 5 ] && [ "$H" -ge 0745 ] && [ "$H" -lt 2245 ]; then
+            gh workflow run bot.yml --repo "${{ github.repository }}" -f mode=loop && echo "наступний запуск поставлено в чергу"
+          fi
+
       - name: Не дати GitHub вимкнути розклад
         if: always()
         continue-on-error: true
