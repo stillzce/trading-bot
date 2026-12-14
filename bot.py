@@ -2721,6 +2721,9 @@ def main():
     elif mode == "zoo":
         import zoo
         zoo.run(arg)
+    elif mode == "scalp":
+        import scalp
+        scalp.run(arg)
     elif mode == "revlab":
         import revlab
         revlab.run(arg)
