@@ -67,11 +67,11 @@ MTF_FRESH = env("MTF_FRESH", "1") == "1"   # новий екстремум — �
 MTF_EXIT_ENG = {}  # sym -> рушій для реверсних виходів (правила як були: екстремум за сетап, дно ≥ M3)
 MAX_SAME = int(env("MAX_SAME", "3"))
 SYMBOLS = split(env("OKX_SYMBOLS", "BTCUSDT,ETHUSDT,SOLUSDT") if OKX_DEMO else
-                env("WTST_SYMBOLS", "EURUSD,XAUUSD,US500,NAS100,AUDUSD,NZDUSD,GER40,USDCAD") if MODEL == "wtst" else
+                env("WTST_SYMBOLS", "EURUSD,GBPUSD,XAUUSD,US500,NAS100,AUDUSD,NZDUSD,GER40,USDCAD") if MODEL == "wtst" else
                 env("SYMBOLS", "US500,NAS100,GER40,EURUSD,GBPUSD,AUDUSD,NZDUSD,XAUUSD"))
 # wtst (запит Богдана 14.12): WT (його налаштування 14/28) зайшов у зону ±60 → на тому ж ТФ Supertrend розвернувся
 # у бік виходу із зони → сигнал. Один сигнал на один захід у зону. Стоп — за екстремумом від заходу в зону.
-WTST_TFS = split(env("WTST_TFS", "5m,15m,30m,1H,4H"))
+WTST_TFS = split(env("WTST_TFS", "1m,3m,5m,15m,30m,1H,4H"))
 WTST_N1 = int(env("WTST_CHANNEL", "14"))
 WTST_N2 = int(env("WTST_AVERAGE", "28"))
 WTST_ST_LEN = int(env("WTST_ST_LEN", "10"))
@@ -2210,12 +2210,12 @@ def run_loop_wtst(src):
     deadline = min(datetime.now(LOCAL_TZ) + timedelta(minutes=RUN_MINUTES), end)
     cache = BarCache(src)
     state = load_state()
-    if state.get("wtst_hello") != 1:
+    if state.get("wtst_hello") != 2:
         send_text("🔁 <b>FX-бот перемкнуто на нову логіку</b>\n"
                   "WaveTrend (14/28) на дні/вершині ±60 → Supertrend (10, 3) на тому ж ТФ розвернувся в бік виходу → сигнал.\n"
                   f"Інструменти: {', '.join(SYMBOLS)}\nТФ: {', '.join(TF_LABEL[t] for t in WTST_TFS)}\n"
                   "Лише сигнали, без віртуальних угод і ранкового контексту.")
-        state["wtst_hello"] = 1
+        state["wtst_hello"] = 2
         save_state(state)
     first = True
     print(f"wtst до {deadline:%H:%M}: {', '.join(SYMBOLS)}", flush=True)
