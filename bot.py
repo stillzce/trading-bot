@@ -60,14 +60,22 @@ ALLOW_ADD = env("ALLOW_ADD", "1" if OKX_DEMO else "0") == "1"
 CTX_ENTRY = env("CTX_ENTRY", "fvg" if OKX_DEMO else "wt")
 # Модель сигналів: "mtf" — мультитаймфреймова (дно на будь-якому ТФ → закріп за FVG від ТФ тригера вгору →
 # вихід на реверсі з базою ≥ бази входу); "classic" — по одному ТФ, як раніше
-MODEL = env("MODEL", "v2" if OKX_DEMO else "classic")
+MODEL = env("MODEL", "v2" if OKX_DEMO else "wtst")  # FX-бот з 14.12: wtst (WaveTrend-зона + розворот Supertrend)
 MTF_MIN_BASE = env("MTF_MIN_BASE", "3m")   # дно має підтвердитись щонайменше на цьому ТФ
 MTF_RELAX_TF = env("MTF_RELAX_TF", "15m")  # …або закріп за FVG щонайменше цього ТФ (тоді досить дна на M1)
 MTF_FRESH = env("MTF_FRESH", "1") == "1"   # новий екстремум — новий сетап (для входів)
 MTF_EXIT_ENG = {}  # sym -> рушій для реверсних виходів (правила як були: екстремум за сетап, дно ≥ M3)
 MAX_SAME = int(env("MAX_SAME", "3"))
 SYMBOLS = split(env("OKX_SYMBOLS", "BTCUSDT,ETHUSDT,SOLUSDT") if OKX_DEMO else
+                env("WTST_SYMBOLS", "EURUSD,XAUUSD,US500,NAS100,AUDUSD,NZDUSD,GER40,USDCAD") if MODEL == "wtst" else
                 env("SYMBOLS", "US500,NAS100,GER40,EURUSD,GBPUSD,AUDUSD,NZDUSD,XAUUSD"))
+# wtst (запит Богдана 14.12): WT (його налаштування 14/28) зайшов у зону ±60 → на тому ж ТФ Supertrend розвернувся
+# у бік виходу із зони → сигнал. Один сигнал на один захід у зону. Стоп — за екстремумом від заходу в зону.
+WTST_TFS = split(env("WTST_TFS", "5m,15m,30m,1H,4H"))
+WTST_N1 = int(env("WTST_CHANNEL", "14"))
+WTST_N2 = int(env("WTST_AVERAGE", "28"))
+WTST_ST_LEN = int(env("WTST_ST_LEN", "10"))
+WTST_ST_MULT = float(env("WTST_ST_MULT", "3"))
 SIGNAL_TFS = split(env("SIGNAL_TFS_V2", "1m,2m,3m,5m,15m,30m,1H,2H,4H,1D"))
 WT_N1 = int(env("WT_CHANNEL", "10"))
 WT_N2 = int(env("WT_AVERAGE", "21"))
@@ -254,7 +262,7 @@ class OandaSource:
 
     note = "OANDA"
     INSTR = {"US500": "SPX500_USD", "SPX500": "SPX500_USD", "NAS100": "NAS100_USD", "GER40": "DE30_EUR",
-             "DE40": "DE30_EUR", "EURUSD": "EUR_USD", "GBPUSD": "GBP_USD", "AUDUSD": "AUD_USD", "NZDUSD": "NZD_USD", "XAUUSD": "XAU_USD", "US30": "US30_USD"}
+             "DE40": "DE30_EUR", "EURUSD": "EUR_USD", "GBPUSD": "GBP_USD", "AUDUSD": "AUD_USD", "NZDUSD": "NZD_USD", "XAUUSD": "XAU_USD", "US30": "US30_USD", "USDCAD": "USD_CAD"}
     GRAN = {"1m": "M1", "5m": "M5", "15m": "M15", "30m": "M30", "1H": "H1", "4H": "H4"}
 
     def __init__(self):
@@ -420,7 +428,8 @@ class YahooSource:
 
     note = "Yahoo (запасне джерело)"
     TICKERS = {"US500": "ES=F", "SPX500": "ES=F", "NAS100": "NQ=F", "NDX100": "NQ=F", "GER40": "^GDAXI",
-               "DE40": "^GDAXI", "EURUSD": "EURUSD=X", "GBPUSD": "GBPUSD=X", "AUDUSD": "AUDUSD=X", "NZDUSD": "NZDUSD=X", "XAUUSD": "GC=F", "US30": "YM=F"}
+               "DE40": "^GDAXI", "EURUSD": "EURUSD=X", "GBPUSD": "GBPUSD=X", "AUDUSD": "AUDUSD=X", "NZDUSD": "NZDUSD=X", "XAUUSD": "GC=F", "US30": "YM=F",
+               "USDCAD": "USDCAD=X"}
     INTERVAL = {"1m": "1m", "5m": "5m", "15m": "15m", "30m": "30m", "1H": "60m", "4H": "60m"}
     MAX_DAYS = {"1m": 6.5, "5m": 58, "15m": 58, "30m": 58, "1H": 720, "4H": 720}
 
@@ -2074,7 +2083,160 @@ def run_loop_always(src):
     print(f"Завершую о {datetime.now(LOCAL_TZ):%H:%M}.")
 
 
+# ── wtst: WaveTrend-зона + розворот Supertrend (14.12) ─────────────────────────
+def wt_line(df, n1, n2):
+    ap = (df["high"] + df["low"] + df["close"]) / 3
+    esa = ema(ap, n1)
+    d = ema((ap - esa).abs(), n1)
+    return ema(((ap - esa) / (0.015 * d.replace(0, np.nan))).fillna(0), n2)
+
+
+def supertrend_dir(df, n=10, mult=3.0):
+    h, l, c = df["high"].to_numpy(), df["low"].to_numpy(), df["close"].to_numpy()
+    tr = np.maximum(h - l, np.maximum(np.abs(h - np.roll(c, 1)), np.abs(l - np.roll(c, 1))))
+    tr[0] = h[0] - l[0]
+    atr = pd.Series(tr).ewm(alpha=1 / n, adjust=False).mean().to_numpy()
+    hl2 = (h + l) / 2
+    ub, lb = hl2 + mult * atr, hl2 - mult * atr
+    st = np.ones(len(c), dtype=int)
+    fu, fl, d = ub[0], lb[0], 1
+    for i in range(1, len(c)):
+        fu = ub[i] if (ub[i] < fu or c[i - 1] > fu) else fu
+        fl = lb[i] if (lb[i] > fl or c[i - 1] < fl) else fl
+        if d == 1 and c[i] < fl:
+            d = -1
+        elif d == -1 and c[i] > fu:
+            d = 1
+        st[i] = d
+    return st, atr
+
+
+def wtst_signals(df):
+    """Сигнали на всій історії df: [(i, side, ext, t_zone)]. Зона WT ≤ −60 «заряджає» лонг (≥ 60 — шорт);
+    сигнал — бар, де Supertrend розвернувся в цей бік. Після сигналу або протилежної зони — новий захід."""
+    wt = wt_line(df, WTST_N1, WTST_N2).to_numpy()
+    st, _ = supertrend_dir(df, WTST_ST_LEN, WTST_ST_MULT)
+    h, l = df["high"].to_numpy(), df["low"].to_numpy()
+    out, armed, ext, tz = [], 0, np.nan, None
+    for i in range(30, len(df)):
+        if wt[i] <= WT_OS and armed != 1:
+            armed, ext, tz = 1, l[i], df.index[i]
+        elif wt[i] >= WT_OB and armed != -1:
+            armed, ext, tz = -1, h[i], df.index[i]
+        if armed == 1:
+            ext = min(ext, l[i])
+            if st[i] == 1 and st[i - 1] == -1:
+                out.append((i, "LONG", ext, tz))
+                armed = 0
+        elif armed == -1:
+            ext = max(ext, h[i])
+            if st[i] == -1 and st[i - 1] == 1:
+                out.append((i, "SHORT", ext, tz))
+                armed = 0
+    return out
+
+
+def wtst_cycle(cache, state, first=False):
+    now = pd.Timestamp.now(tz="UTC")
+    minute_idx = int(now.timestamp() // 60)
+    sent = state.setdefault("sent", [])
+    for sym in SYMBOLS:
+        min_tf = cache.src.min_tf(sym) if hasattr(cache.src, "min_tf") else 1
+        for tf in WTST_TFS:
+            if not due(tf, minute_idx, first) or TF_MIN[tf] < min_tf:
+                continue
+            try:
+                df = cache.get(sym, tf)
+                if len(df) < 80:
+                    continue
+                dur = pd.Timedelta(minutes=TF_MIN[tf])
+                for i, side, ext, tz in wtst_signals(df):
+                    if i < len(df) - 3 or now - (df.index[i] + dur) > dur * 2 + pd.Timedelta(minutes=10):
+                        continue  # лише свіжі (остання закрита свічка)
+                    key = f"{sym}|{tf}|{int(df.index[i].timestamp())}|{side}|wtst"
+                    if key in sent:
+                        continue
+                    sent.append(key)
+                    send_wtst(sym, tf, side, df, i, ext, tz)
+            except Exception as e:
+                print(f"{sym} {tf}: помилка wtst: {e}")
+
+
+def send_wtst(sym, tf, side, df, i, ext, tz):
+    long_ = side == "LONG"
+    price = float(df["close"].iloc[i])
+    stop, r_txt = plan_stop(sym, side, price, ext)
+    _, atr = supertrend_dir(df, 14, 1.0)
+    atr_stop = price - 1.5 * atr[i] if long_ else price + 1.5 * atr[i]
+    t_close = (df.index[i] + pd.Timedelta(minutes=TF_MIN[tf])).tz_convert(LOCAL_TZ)
+    t_zone = pd.Timestamp(tz).tz_convert(LOCAL_TZ)
+    icon = "🟢" if long_ else "🔴"
+    text = (
+        f"{icon} <b>{side} · {sym} · {TF_LABEL[tf]}</b>\n"
+        f"WaveTrend {'був на дні (≤ ' + str(int(WT_OS)) + ')' if long_ else 'був на вершині (≥ ' + str(int(WT_OB)) + ')'} "
+        f"з {t_zone:%H:%M} → Supertrend {TF_LABEL[tf]} розвернувся {'вгору' if long_ else 'вниз'} о {t_close:%H:%M}\n"
+        f"📐 Вхід ~{fmt(price)} · Стоп {fmt(stop)} (за {'дном' if long_ else 'вершиною'}) · 1R = {r_txt}\n"
+        f"Альтернативний стоп 1.5 ATR: {fmt(atr_stop)}"
+        + (f"\nДані: {cache_label(sym)}" if cache_label(sym) else "")
+    )
+    send_text(text)
+    print(f"wtst {sym} {tf} {side} @ {price}", flush=True)
+
+
+def cache_label(sym):
+    try:
+        return SRC_FOR_LABEL.label(sym) if SRC_FOR_LABEL is not None else ""
+    except Exception:
+        return ""
+
+
+SRC_FOR_LABEL = None
+
+
+def run_loop_wtst(src):
+    """FX-бот (wtst): у будні WORK_START–WORK_END, лише сигнали в Telegram, без віртуальних угод і ранкового контексту."""
+    global SRC_FOR_LABEL
+    SRC_FOR_LABEL = src
+    now = datetime.now(LOCAL_TZ)
+    start, end = local_dt(WORK_START, now), local_dt(WORK_END, now)
+    if now.weekday() >= 5 or now >= end:
+        print("Поза робочим часом — виходжу.")
+        return
+    if now < start - timedelta(minutes=20):
+        print("Зарано — виходжу.")
+        return
+    if now < start:
+        time.sleep((start - now).total_seconds())
+    deadline = min(datetime.now(LOCAL_TZ) + timedelta(minutes=RUN_MINUTES), end)
+    cache = BarCache(src)
+    state = load_state()
+    if state.get("wtst_hello") != 1:
+        send_text("🔁 <b>FX-бот перемкнуто на нову логіку</b>\n"
+                  "WaveTrend (14/28) на дні/вершині ±60 → Supertrend (10, 3) на тому ж ТФ розвернувся в бік виходу → сигнал.\n"
+                  f"Інструменти: {', '.join(SYMBOLS)}\nТФ: {', '.join(TF_LABEL[t] for t in WTST_TFS)}\n"
+                  "Лише сигнали, без віртуальних угод і ранкового контексту.")
+        state["wtst_hello"] = 1
+        save_state(state)
+    first = True
+    print(f"wtst до {deadline:%H:%M}: {', '.join(SYMBOLS)}", flush=True)
+    while datetime.now(LOCAL_TZ) < deadline:
+        try:
+            wtst_cycle(cache, state, first)
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            print(f"Помилка wtst: {e}")
+        state["sent"] = state.get("sent", [])[-3000:]
+        save_state(state)
+        first = False
+        t = time.time()
+        time.sleep(max(1.0, 60 - (t % 60) + 5))
+    print(f"Завершую о {datetime.now(LOCAL_TZ):%H:%M}.")
+
+
 def run_loop(src):
+    if MODEL == "wtst" and not ALWAYS_ON:
+        return run_loop_wtst(src)
     if ALWAYS_ON:
         return run_loop_always(src)
     now = datetime.now(LOCAL_TZ)
