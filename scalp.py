@@ -71,6 +71,8 @@ def run(arg):
     days = int(p[1]) if len(p) > 1 and p[1] else 730
     t0 = time.time()
     m1, cost = load_any(sym)
+    cmul = float(p[2]) if len(p) > 2 and p[2] else 1.0  # множник витрат (0 — без витрат, 0.5 — половина)
+    cost = cost * cmul
     m1 = m1[m1.index >= m1.index[-1] - pd.Timedelta(days=days)][["open", "high", "low", "close"]]
     print("DATA", sym, len(m1), m1.index[0], m1.index[-1], flush=True)
     for tf in TFS:
@@ -211,5 +213,5 @@ def run(arg):
                 print("PROG", sym, tf, n1, n2, lvl, len(cache), f"{time.time() - t0:.0f}c", flush=True)
         for k, a in agg.items():
             if a[0] >= 100:
-                print("SCP", json.dumps([sym, tf, *k, *[round(float(x), 2) for x in a]], separators=(",", ":")), flush=True)
+                print("SCP", json.dumps([f"{sym}@{cmul:g}", tf, *k, *[round(float(x), 2) for x in a]], separators=(",", ":")), flush=True)
     print("DONE", f"{time.time() - t0:.0f}c", flush=True)
