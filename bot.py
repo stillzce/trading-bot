@@ -2219,16 +2219,23 @@ def run_loop_wtst(src):
     """FX-бот (wtst): у будні WORK_START–WORK_END, лише сигнали в Telegram, без віртуальних угод і ранкового контексту."""
     global SRC_FOR_LABEL
     SRC_FOR_LABEL = src
+    # Розклад GitHub ненадійний (15.12 зранку не запустився взагалі). Тому поза робочим часом бот не виходить одразу,
+    # а чекає до наступного старту (не довше RUN_MINUTES), після чого крок workflow ставить наступний запуск у чергу.
     now = datetime.now(LOCAL_TZ)
-    start, end = local_dt(WORK_START, now), local_dt(WORK_END, now)
-    if now.weekday() >= 5 or now >= end:
-        print("Поза робочим часом — виходжу.")
-        return
-    if now < start - timedelta(minutes=20):
-        print("Зарано — виходжу.")
-        return
+    day = now
+    while True:
+        start, end = local_dt(WORK_START, day), local_dt(WORK_END, day)
+        if day.weekday() < 5 and now < end:
+            break
+        day = (day + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
     if now < start:
-        time.sleep((start - now).total_seconds())
+        wait = (start - now).total_seconds()
+        limit = RUN_MINUTES * 60
+        print(f"До старту {start:%a %H:%M} — чекаю {min(wait, limit) / 60:.0f} хв.", flush=True)
+        time.sleep(min(wait, limit))
+        if wait > limit:
+            print("Наступний запуск підхопить очікування.")
+            return
     deadline = min(datetime.now(LOCAL_TZ) + timedelta(minutes=RUN_MINUTES), end)
     cache = BarCache(src)
     state = load_state()

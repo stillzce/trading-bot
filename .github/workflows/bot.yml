@@ -83,10 +83,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          H=$(TZ=Europe/Kyiv date +%H%M); D=$(TZ=Europe/Kyiv date +%u)
-          if [ "$D" -le 5 ] && [ "$H" -ge 0745 ] && [ "$H" -lt 2245 ]; then
-            gh workflow run bot.yml --repo "${{ github.repository }}" -f mode=loop && echo "наступний запуск поставлено в чергу"
-          fi
+          # завжди (бот сам чекає до робочого часу); щоб зупинити бота — вимкнути workflow trading-bot
+          gh workflow run bot.yml --repo "${{ github.repository }}" -f mode=loop && echo "наступний запуск поставлено в чергу"
 
       - name: Не дати GitHub вимкнути розклад
         if: always()
