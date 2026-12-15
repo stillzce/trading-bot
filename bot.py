@@ -2731,6 +2731,9 @@ def main():
     elif mode == "scalp":
         import scalp
         scalp.run(arg)
+    elif mode == "deep":
+        import deep
+        deep.run(arg)
     elif mode == "revlab":
         import revlab
         revlab.run(arg)
