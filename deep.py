@@ -223,10 +223,11 @@ def run(arg):
     N = int(p[1]) if len(p) > 1 and p[1] else 3000
     tfs = tuple(int(x) for x in p[2].split(",")) if len(p) > 2 and p[2] else TFL
     seed = int(p[3]) if len(p) > 3 and p[3] else 1
+    cmul = float(p[4]) if len(p) > 4 and p[4] else 1.0  # множник витрат (0 — без витрат)
     t0 = time.time()
     m1, _ = load_any(sym)
     m1 = m1[["open", "high", "low", "close"]]
-    cost = ACOST[sym]
+    cost = ACOST[sym] * cmul
     print("DATA", sym, len(m1), m1.index[0], m1.index[-1], "cost", cost, flush=True)
     for tf in tfs:
         cfgs = gen(np.random.default_rng(seed * 1000 + tf), N)
