@@ -72,10 +72,11 @@ def run(arg):
     t0 = time.time()
     m1, cost = load_any(sym)
     cmul = float(p[2]) if len(p) > 2 and p[2] else 1.0  # множник витрат (0 — без витрат, 0.5 — половина)
+    tfs = tuple(int(x) for x in p[3].split(",")) if len(p) > 3 and p[3] else TFS  # напр. 15,30,60,120,240
     cost = cost * cmul
     m1 = m1[m1.index >= m1.index[-1] - pd.Timedelta(days=days)][["open", "high", "low", "close"]]
     print("DATA", sym, len(m1), m1.index[0], m1.index[-1], flush=True)
-    for tf in TFS:
+    for tf in tfs:
         b = m1 if tf == 1 else m1.resample(f"{tf}min").agg({"open": "first", "high": "max", "low": "min", "close": "last"}).dropna()
         o, h, l, c = (b[k].to_numpy() for k in ("open", "high", "low", "close"))
         n = len(c)
@@ -84,8 +85,9 @@ def run(arg):
         tr[0] = h[0] - l[0]
         atr = rma(tr, 14)
         e200 = np.sign(c - ema(c, 200))
-        dm15 = htf_dir(m1, "15min", "ema", tclose)
-        dh1 = htf_dir(m1, "1h", "st", tclose)
+        # для старших ТФ фільтри беруться зі старшого ТФ: «m15» → EMA50 H4, «h1st» → Supertrend дня (позначки ключів ті самі)
+        dm15 = htf_dir(m1, "15min" if tf < 15 else "4h", "ema", tclose)
+        dh1 = htf_dir(m1, "1h" if tf < 60 else "1D", "st", tclose)
         st = st_dir(h, l, c)
         hr = tclose.hour.to_numpy()
         sess_ln = (hr >= 7) & (hr < 20)
