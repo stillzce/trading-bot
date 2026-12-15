@@ -2734,6 +2734,9 @@ def main():
     elif mode == "deep":
         import deep
         deep.run(arg)
+    elif mode == "dtr":
+        import dtr
+        dtr.run(arg)
     elif mode == "revlab":
         import revlab
         revlab.run(arg)
