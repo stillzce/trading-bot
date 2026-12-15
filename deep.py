@@ -154,6 +154,8 @@ def run_cfg(h, l, c, atr, w1, w2, std, trd, sess, split, lvl, trig, stopk, stopv
             R = side * (e - (ext - side * stopv * atr[i]))
         else:
             R = stopv * atr[i]
+        if R < 0.5 * atr[i]:  # стоп, коротший за пів свічки, нереальний — розширюємо до 0.5 ATR
+            R = 0.5 * atr[i]
         if not R > 0:
             continue
         j1 = min(n - 1, i + W)

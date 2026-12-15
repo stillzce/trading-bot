@@ -131,6 +131,7 @@ def run(arg):
             continue
         e = c[i]
         R = side * (e - (ext - side * stopv * atr[i])) if stopk == 0 else stopv * atr[i]
+        R = max(R, 0.5 * atr[i])
         if not R > 0:
             continue
         j1 = min(n - 1, i + deep.W)
