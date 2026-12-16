@@ -2743,6 +2743,9 @@ def main():
     elif mode == "orb2":
         import orb2
         orb2.run(arg)
+    elif mode == "asia2":
+        import asia2
+        asia2.run(arg)
     elif mode == "revlab":
         import revlab
         revlab.run(arg)
