@@ -50,8 +50,8 @@ jobs:
       # кеш хвилинок Dukascopy (золото, індекси, валюти) — один ключ на інструмент
       - name: Інструмент для кешу
         id: duka
-        if: contains(inputs.mode, 'USD')
-        run: echo "sym=$(echo '${{ inputs.mode }}' | grep -oE '(XAUUSD|EURUSD|GBPUSD|USA500IDXUSD|USATECHIDXUSD)' | head -1)" >> "$GITHUB_OUTPUT"
+        if: contains(inputs.mode, 'USD') || contains(inputs.mode, 'DEUIDX')
+        run: echo "sym=$(echo '${{ inputs.mode }}' | grep -oE '(XAUUSD|EURUSD|GBPUSD|USA500IDXUSD|USATECHIDXUSD|USA30IDXUSD|DEUIDXEUR)' | head -1)" >> "$GITHUB_OUTPUT"
       - name: Кеш хвилинок
         if: steps.duka.outputs.sym != ''
         uses: actions/cache@v4
