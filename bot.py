@@ -2740,6 +2740,9 @@ def main():
     elif mode == "intra":
         import intra
         intra.run(arg)
+    elif mode == "orb2":
+        import orb2
+        orb2.run(arg)
     elif mode == "revlab":
         import revlab
         revlab.run(arg)

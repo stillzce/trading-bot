@@ -1,0 +1,127 @@
+"""Поглиблений пробій діапазону відкриття (запит 16.12): перший етап показав, що ORB на відкритті Нью-Йорка
+тримається на індексах. Тут — угода за угодою з ознаками і кількома варіантами виходу, щоб фільтри й виходи
+підбирати локально. Режим orb2:SYM. Друкує OT [...] на кожну угоду (колонки — OTCOLS)."""
+import json
+import time
+
+import numpy as np
+import pandas as pd
+
+from deep import ACOST
+from intra import sim
+from wtx import load_any
+
+ACOST.update({"DEUIDXEUR": 1.5, "USA30IDXUSD": 3.0})
+SESS = {  # tz, відкриття (хв), закриття (хв)
+    "USA500IDXUSD": ("America/New_York", 570, 955), "USATECHIDXUSD": ("America/New_York", 570, 955),
+    "USA30IDXUSD": ("America/New_York", 570, 955), "XAUUSD": ("America/New_York", 570, 955),
+    "DEUIDXEUR": ("Europe/Berlin", 540, 1045), "EURUSD": ("America/New_York", 570, 955), "GBPUSD": ("America/New_York", 570, 955),
+}
+EXITS = ["tp1", "tp2", "tp3", "tp5", "mid", "eod", "tr15", "tr30", "tr60"]
+COLS = ["t", "N", "conf", "stp", "side", "part", "risk_bp", "delay", "dow", "rng_rel", "gap", "prev_ret", "first_dir", "trend20",
+        "vol_pct", "pos_pd", "on_pos"] + EXITS + ["mfe"]
+
+
+def run(arg):
+    sym = arg.split(":")[0]
+    t0 = time.time()
+    if sym in ("DEUIDXEUR", "USA30IDXUSD"):
+        import mtfx
+        mtfx.POINT[sym] = 1e-3
+    m1, _ = load_any(sym)
+    m1 = m1[["open", "high", "low", "close"]]
+    tz, s0, s1 = SESS[sym]
+    cost = ACOST[sym]
+    o, h, l, c = (m1[k].to_numpy().astype(np.float64) for k in ("open", "high", "low", "close"))
+    n = len(c)
+    loc = m1.index.tz_convert(tz)
+    lm = (loc.hour * 60 + loc.minute).to_numpy()
+    ld = loc.normalize().tz_localize(None).to_numpy()
+    split_i = int(n * 0.7)
+    print("DATA", sym, n, m1.index[0], m1.index[-1], "split", m1.index[split_i], flush=True)
+    brk = np.flatnonzero(ld[1:] != ld[:-1]) + 1
+    st, en = np.r_[0, brk], np.r_[brk, n]
+    # сесії
+    days = []
+    for a, b in zip(st, en):
+        mm = lm[a:b]
+        ia = np.searchsorted(mm, s0)
+        ie = np.searchsorted(mm, s1)
+        if ia >= len(mm) or mm[ia] != s0 or ie - ia < 200:
+            continue
+        days.append((a + ia, a + ie - 1, a, pd.Timestamp(ld[a])))
+    # денна статистика сесій: відкриття, закриття, хай, лоу
+    sd = pd.DataFrame([(dt, o[i0], c[i1], h[i0:i1 + 1].max(), l[i0:i1 + 1].min()) for i0, i1, _, dt in days],
+                      columns=["d", "o", "c", "h", "l"]).set_index("d")
+    tr = (sd.h - sd.l)
+    sd["atr"] = tr.rolling(14).mean().shift(1)
+    sd["vol_pct"] = tr.rolling(100, min_periods=20).rank(pct=True).shift(1)
+    sd["sma20"] = sd.c.rolling(20).mean().shift(1)
+    sd["pc"], sd["ph"], sd["pl"], sd["po"] = sd.c.shift(1), sd.h.shift(1), sd.l.shift(1), sd.o.shift(1)
+    rows = []
+    for i0, i1, a, dt in days:
+        r = sd.loc[dt]
+        if not (r.atr == r.atr and r.pc == r.pc and r.sma20 == r.sma20):
+            continue
+        onh, onl = (h[a:i0].max(), l[a:i0].min()) if i0 > a else (np.nan, np.nan)
+        for N in (5, 10, 15, 20, 30, 45, 60):
+            ri = i0 + N - 1
+            rh, rl = h[i0:ri + 1].max(), l[i0:ri + 1].min()
+            if rh <= rl:
+                continue
+            fd = np.sign(c[i0 + min(N, 5) - 1] - o[i0])
+            for conf in (1, 5):
+                ent, side = -1, 0
+                for j in range(ri + conf, min(i1, ri + 240), conf):
+                    if c[j] > rh:
+                        ent, side = j, 1
+                        break
+                    if c[j] < rl:
+                        ent, side = j, -1
+                        break
+                if ent < 0:
+                    continue
+                e = c[ent]
+                for stp in ("opp", "mid"):
+                    sp = (rl if side == 1 else rh) if stp == "opp" else (rh + rl) / 2
+                    R = side * (e - sp)
+                    if R <= 0:
+                        continue
+                    rows.append(dict(ent=ent, i1=i1, side=side, sp=sp, R=R, mid=(rh + rl) / 2, rh=rh, rl=rl,
+                                     t=str(m1.index[ent])[:16], N=N, conf=conf, stp=stp, part=int(ent >= split_i),
+                                     risk_bp=R / e * 1e4, delay=ent - ri, dow=int(dt.dayofweek), rng_rel=(rh - rl) / r.atr,
+                                     gap=side * (o[i0] - r.pc) / r.atr, prev_ret=side * (r.pc - r.po) / r.atr, first_dir=int(fd * side),
+                                     trend20=side * (o[i0] - r.sma20) / r.atr, vol_pct=r.vol_pct,
+                                     pos_pd=((e - r.pl) / (r.ph - r.pl)) if side == 1 else ((r.ph - e) / (r.ph - r.pl)),
+                                     on_pos=(((e - onl) / (onh - onl)) if side == 1 else ((onh - e) / (onh - onl))) if onh > onl else np.nan))
+    print("TRADES", len(rows), round(time.time() - t0), flush=True)
+    if not rows:
+        return
+    df = pd.DataFrame(rows)
+    ent = df.ent.to_numpy().astype(np.int64)
+    side = df.side.to_numpy().astype(np.int64)
+    sp = df.sp.to_numpy()
+    iend = df.i1.to_numpy().astype(np.int64)
+    R = df.R.to_numpy()
+    e = c[ent]
+    z = np.zeros(len(df), np.int64)
+    for ex in EXITS:
+        if ex.startswith("tp"):
+            tg = e + side * float(ex[2:]) * R
+            pnl = sim(h, l, c, ent, side, sp, tg, iend, z, z)
+        elif ex == "mid":  # ціль — ще один розмір діапазону від межі пробою
+            tg = np.where(side == 1, df.rh + (df.rh - df.rl), df.rl - (df.rh - df.rl)).astype(np.float64)
+            pnl = sim(h, l, c, ent, side, sp, tg, iend, z, z)
+        elif ex == "eod":
+            pnl = sim(h, l, c, ent, side, sp, np.zeros(len(df)), iend, z, z)
+        else:
+            k = int(ex[2:])
+            pnl = sim(h, l, c, ent, side, sp, np.zeros(len(df)), iend, np.ones(len(df), np.int64), np.full(len(df), k, np.int64))
+        df[ex] = (pnl - cost) / R
+    # максимум у плюс до кінця сесії (без урахування стопу) — для розуміння потенціалу
+    df["mfe"] = [((h[i + 1:j + 1].max() - c[i]) if s == 1 else (c[i] - l[i + 1:j + 1].min())) / rr if j > i else 0
+                 for i, j, s, rr in zip(ent, iend, side, R)]
+    for row in df[COLS].itertuples(index=False):
+        print("OT " + json.dumps([x if isinstance(x, (str, int)) else (None if x != x else round(float(x), 3)) for x in row]))
+    print("OTCOLS " + json.dumps(COLS))
+    print("DONE", len(df), round(time.time() - t0), flush=True)
