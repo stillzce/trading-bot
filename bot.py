@@ -2737,6 +2737,9 @@ def main():
     elif mode == "dtr":
         import dtr
         dtr.run(arg)
+    elif mode == "intra":
+        import intra
+        intra.run(arg)
     elif mode == "revlab":
         import revlab
         revlab.run(arg)
