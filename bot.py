@@ -2761,6 +2761,9 @@ def main():
     elif mode == "mrv":
         import mrv
         mrv.run(arg)
+    elif mode == "fxi":
+        import fxi
+        fxi.run(arg)
     elif mode == "vwapx":
         import vwapx
         vwapx.run(arg)
