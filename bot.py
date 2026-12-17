@@ -2767,6 +2767,9 @@ def main():
     elif mode == "wtv":
         import wtv
         wtv.run(arg)
+    elif mode == "evt":
+        import evt
+        evt.run(arg)
     elif mode == "vwapx":
         import vwapx
         vwapx.run(arg)

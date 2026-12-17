@@ -37,6 +37,9 @@ def run(arg):
         mtfx.POINT[sym] = 1e-3
         SESS.setdefault(sym, ("America/New_York", 570, 955))
         ACOST.setdefault(sym, 0.0)
+    if ("IDX" in sym or sym.endswith("CMDUSD")) and sym not in ("USA500IDXUSD", "USATECHIDXUSD"):
+        import mtfx
+        mtfx.POINT.setdefault(sym, 1e-3)
     if sym in ("DEUIDXEUR", "USA30IDXUSD"):
         import mtfx
         mtfx.POINT[sym] = 1e-3
