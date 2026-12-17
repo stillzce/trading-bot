@@ -83,7 +83,7 @@ def run(arg):
                        "maxdd": round(float((np.cumprod(1 + rr) / np.maximum.accumulate(np.cumprod(1 + rr)) - 1).min() * 100), 1),
                        "cagr_in": round(float((np.prod(1 + rr) ** (1 / max(1, (dd[-1] - dd[0]).days / 365.25)) - 1) * 100), 2)}
                 print("TM " + json.dumps(rec), flush=True)
-                if N == 1 and M == 2 and t in ("SPY", "QQQ", "DIA", "IWM"):
+                if (N, M) in ((0, 2), (1, 2)) and GROUP.get(t) == "index":
                     for di, r in zip(dd, rr):
-                        print("TE " + json.dumps({"tk": t, "d": str(di.date()), "r": round(float(r) * 100, 3)}))
+                        print("TE " + json.dumps({"tk": t, "N": N, "M": M, "d": str(di.date()), "r": round(float(r) * 100, 3)}))
     print("DONE", round(time.time() - t0), flush=True)
