@@ -29,6 +29,8 @@ def emit(f, v, d, s, r, w, p):
 
 def run(arg):
     sym = arg.split(":")[0]
+    if arg.split(":")[1:2] == ["pd"]:
+        return run_pd(sym)
     if sym == "USA30IDXUSD":
         import mtfx
         mtfx.POINT[sym] = 1e-3
@@ -133,3 +135,91 @@ def run(arg):
                 continue
             px = sim(h, l, c, np.array([r.i1030]), np.array([side]), np.array([stp]), np.array([0.0]), np.array([r.i1555]), np.zeros(1), np.zeros(1, dtype=np.int64))[0]
             emit("hour1", sv, r.Index, side, (px - cost) / Rd, wt_at(r.i1030, side), p)
+
+
+def run_pd(sym):
+    """pdsw — зняття вчорашнього лоу/хая (PDL/PDH) і повернення: ціна йде нижче PDL, потім M5 закривається вище PDL → лонг
+    (дзеркально шорт). Стоп за екстремумом зняття. Вихід: протилежний рівень (PDH/PDL), 2R, 3R або 15:55 NY.
+    pdbo — пробій: перша M5, що закрилась вище PDH (нижче PDL) → у бік пробою, стоп за мінімумом/максимумом останніх 30 хв.
+    День = календарна доба Нью-Йорка; вхід з 03:00 до 13:00 NY (Лондон + перша половина Нью-Йорка), вихід до 15:55 NY."""
+    if sym in ("USA30IDXUSD", "DEUIDXEUR"):
+        import mtfx
+        mtfx.POINT[sym] = 1e-3
+    m1, _ = load_any(sym)
+    cost = ACOST[sym]
+    h, l, c = (m1[k].to_numpy().astype(np.float64) for k in ("high", "low", "close"))
+    n = len(c)
+    nb5 = n // 5
+    w5, _ = _deep.wt_nb(h[:nb5 * 5].reshape(nb5, 5).max(1), l[:nb5 * 5].reshape(nb5, 5).min(1), c[:nb5 * 5].reshape(nb5, 5)[:, -1], 14, 28)
+
+    def wt_at(i, side):
+        kb = (i + 1) // 5 - 1
+        return float(side * w5[kb]) if 0 <= kb < nb5 else np.nan
+
+    ny = m1.index.tz_convert("America/New_York")
+    mm = (ny.hour * 60 + ny.minute).to_numpy()
+    dd = ny.normalize().tz_localize(None).to_numpy()
+    brk = np.flatnonzero(dd[1:] != dd[:-1]) + 1
+    st, en = np.r_[0, brk], np.r_[brk, n]
+    split_i = int(n * 0.7)
+    rng = [(h[a:b].max() - l[a:b].min()) for a, b in zip(st, en)]
+    atr = pd.Series(rng).rolling(14).mean().shift(1).to_numpy()
+    print("DATA", sym, len(st), flush=True)
+    z = np.zeros(1, dtype=np.int64)
+    for k in range(1, len(st)):
+        a, b = st[k], en[k]
+        pa, pb = st[k - 1], en[k - 1]
+        if b - a < 300 or pb - pa < 300 or not np.isfinite(atr[k]):
+            continue
+        pdh, pdl = h[pa:pb].max(), l[pa:pb].min()
+        x = mm[a:b]
+        j0 = a + np.searchsorted(x, 180)
+        j1 = a + np.searchsorted(x, 780)
+        je = a + np.searchsorted(x, 955) - 1
+        if je <= j1 or j1 <= j0:
+            continue
+        p = int(a >= split_i)
+        d = pd.Timestamp(dd[a])
+        # --- зняття і повернення
+        for side in (1, -1):
+            lvl, opp = (pdl, pdh) if side == 1 else (pdh, pdl)
+            swept, ext, ent = False, None, -1
+            for j in range(j0, j1):
+                if side == 1 and l[j] < lvl:
+                    swept, ext = True, l[j] if ext is None else min(ext, l[j])
+                if side == -1 and h[j] > lvl:
+                    swept, ext = True, h[j] if ext is None else max(ext, h[j])
+                if swept and (j - a) % 5 == 4:
+                    if (side == 1 and c[j] > lvl) or (side == -1 and c[j] < lvl):
+                        ent = j
+                        break
+            if ent < 0:
+                continue
+            e = c[ent]
+            Rd = side * (e - ext)
+            if Rd < 0.03 * atr[k]:
+                continue
+            for tv, tg in (("opp", opp), ("2R", e + side * 2 * Rd), ("3R", e + side * 3 * Rd), ("eod", 0.0)):
+                if tv == "opp" and side * (opp - e) <= 0:
+                    continue
+                px = sim(h, l, c, np.array([ent]), np.array([side]), np.array([ext]), np.array([tg]), np.array([je]), np.zeros(1), z)[0]
+                emit("pdsw", tv, d, side, (px - cost) / Rd, wt_at(ent, side), p)
+        # --- пробій
+        ent, side = -1, 0
+        for j in range(j0 + 4, j1, 5):
+            if c[j] > pdh:
+                ent, side = j, 1
+                break
+            if c[j] < pdl:
+                ent, side = j, -1
+                break
+        if ent < 0 or ent - 30 < a:
+            continue
+        e = c[ent]
+        sp = l[ent - 30:ent + 1].min() if side == 1 else h[ent - 30:ent + 1].max()
+        Rd = side * (e - sp)
+        if Rd < 0.03 * atr[k]:
+            continue
+        for tv, tg in (("2R", e + side * 2 * Rd), ("3R", e + side * 3 * Rd), ("eod", 0.0)):
+            px = sim(h, l, c, np.array([ent]), np.array([side]), np.array([sp]), np.array([tg]), np.array([je]), np.zeros(1), z)[0]
+            emit("pdbo", tv, d, side, (px - cost) / Rd, wt_at(ent, side), p)
