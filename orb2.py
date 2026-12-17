@@ -26,7 +26,7 @@ def run(arg):
     p = arg.split(":")
     sym = p[0]
     if len(p) >= 4 and p[1]:
-        SESS[sym] = (p[1].replace("_", "/"), int(p[2]), int(p[3]))
+        SESS[sym] = (p[1].replace("_", "/", 1), int(p[2]), int(p[3]))
     if len(p) >= 5 and p[4]:
         ACOST[sym] = float(p[4])
     if sym.endswith("USDT") and sym not in ACOST:
