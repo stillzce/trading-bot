@@ -17,9 +17,9 @@ SESS = {  # tz, відкриття (хв), закриття (хв)
     "USA30IDXUSD": ("America/New_York", 570, 955), "XAUUSD": ("America/New_York", 570, 955),
     "DEUIDXEUR": ("Europe/Berlin", 540, 1045), "EURUSD": ("America/New_York", 570, 955), "GBPUSD": ("America/New_York", 570, 955),
 }
-EXITS = ["tp1", "tp2", "tp3", "tp5", "mid", "eod", "tr15", "tr30", "tr60"]
+EXITS = ["tp1", "tp2", "tp3", "tp5", "mid", "eod", "tr15", "tr30", "tr60", "wx5", "wx15", "wob15"]
 COLS = ["t", "vwap_d", "wt5", "nr7", "inside", "dom", "dom_end", "rt", "N", "conf", "stp", "side", "part", "risk_bp", "delay", "dow", "rng_rel", "gap", "prev_ret", "first_dir", "trend20",
-        "vol_pct", "pos_pd", "on_pos"] + EXITS + ["mfe"]
+        "vol_pct", "pos_pd", "on_pos", "wt15", "wt60", "wt240"] + EXITS + ["mfe"]
 
 
 def run(arg):
@@ -32,6 +32,11 @@ def run(arg):
     if sym.endswith("USDT") and sym not in ACOST:
         ACOST[sym] = 0.0  # для крипти витрати рахуються відсотком нижче
     t0 = time.time()
+    if sym.endswith("USUSD"):  # акції США (CFD Dukascopy)
+        import mtfx
+        mtfx.POINT[sym] = 1e-3
+        SESS.setdefault(sym, ("America/New_York", 570, 955))
+        ACOST.setdefault(sym, 0.0)
     if sym in ("DEUIDXEUR", "USA30IDXUSD"):
         import mtfx
         mtfx.POINT[sym] = 1e-3
@@ -49,6 +54,25 @@ def run(arg):
     import deep as _deep
     nb5 = n // 5
     w15, _ = _deep.wt_nb(h[:nb5 * 5].reshape(nb5, 5).max(1), l[:nb5 * 5].reshape(nb5, 5).min(1), c[:nb5 * 5].reshape(nb5, 5)[:, -1], 14, 28)
+    WT = {}
+    for k in (5, 15, 60, 240):
+        nb = n // k
+        WT[k] = _deep.wt_nb(h[:nb * k].reshape(nb, k).max(1), l[:nb * k].reshape(nb, k).min(1), c[:nb * k].reshape(nb, k)[:, -1], 14, 28)
+
+    def wt_side(k, i, s_):
+        kb = (i + 1) // k - 1
+        return float(s_ * WT[k][0][kb]) if 0 <= kb < len(WT[k][0]) else np.nan
+
+    def wt_exit(k, i, s_, j1, ob):
+        """Індекс виходу: кінець першої свічки ТФ k після входу, де WT (w1) перетнув w2 проти угоди
+        (ob>0: лише якщо перед цим w1 у бік угоди був ≥ ob). Якщо такого немає — j1."""
+        w1, w2 = WT[k]
+        q = (i + 1) // k
+        while (q + 1) * k - 1 <= j1 and q < len(w1):
+            if s_ * (w1[q] - w2[q]) < 0 and (ob <= 0 or s_ * w1[q - 1] >= ob):
+                return (q + 1) * k - 1
+            q += 1
+        return j1
     loc = m1.index.tz_convert(tz)
     lm = (loc.hour * 60 + loc.minute).to_numpy()
     ld = loc.normalize().tz_localize(None).to_numpy()
@@ -116,7 +140,7 @@ def run(arg):
                                      risk_bp=R / e * 1e4, delay=ent - ri, dow=int(dt.dayofweek), rng_rel=(rh - rl) / r.atr,
                                      gap=side * (o[i0] - r.pc) / r.atr, prev_ret=side * (r.pc - r.po) / r.atr, first_dir=int(fd * side),
                                      trend20=side * (o[i0] - r.sma20) / r.atr, vol_pct=r.vol_pct,
-                                     vwap_d=side * (e - vwe) / R, wt5=wt5, nr7=int(r.nr7), inside=int(r.inside), dom=int(r.dom), dom_end=int(r.dom_end),
+                                     vwap_d=side * (e - vwe) / R, wt5=wt5, wt15=wt_side(15, ent, side), wt60=wt_side(60, ent, side), wt240=wt_side(240, ent, side), nr7=int(r.nr7), inside=int(r.inside), dom=int(r.dom), dom_end=int(r.dom_end),
                                      pos_pd=((e - r.pl) / (r.ph - r.pl)) if side == 1 else ((r.ph - e) / (r.ph - r.pl)),
                                      on_pos=(((e - onl) / (onh - onl)) if side == 1 else ((onh - e) / (onh - onl))) if onh > onl else np.nan))
     print("TRADES", len(rows), round(time.time() - t0), flush=True)
@@ -129,6 +153,8 @@ def run(arg):
     iend = df.i1.to_numpy().astype(np.int64)
     R = df.R.to_numpy()
     e = c[ent]
+    if sym.endswith("USUSD"):
+        cost = 0.0004 * e  # акції: спред + комісія ≈ 0,02% × 2
     if sym.endswith("USDT"):
         cost = 0.0008 * e  # Binance ф'ючерси: ~0,04% тейкер ×2 (вхід + вихід)
     z = np.zeros(len(df), np.int64)
@@ -139,6 +165,10 @@ def run(arg):
         elif ex == "mid":  # ціль — ще один розмір діапазону від межі пробою
             tg = np.where(side == 1, df.rh + (df.rh - df.rl), df.rl - (df.rh - df.rl)).astype(np.float64)
             pnl = sim(h, l, c, ent, side, sp, tg, iend, z, z)
+        elif ex.startswith("w"):
+            kk, ob = (5, 0) if ex == "wx5" else ((15, 0) if ex == "wx15" else (15, 60))
+            ie2 = np.array([wt_exit(kk, i, s_, j1, ob) for i, s_, j1 in zip(ent, side, iend)], np.int64)
+            pnl = sim(h, l, c, ent, side, sp, np.zeros(len(df)), ie2, z, z)
         elif ex == "eod":
             pnl = sim(h, l, c, ent, side, sp, np.zeros(len(df)), iend, z, z)
         else:

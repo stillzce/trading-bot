@@ -51,7 +51,7 @@ jobs:
       - name: Інструмент для кешу
         id: duka
         if: contains(inputs.mode, 'USD') || contains(inputs.mode, 'DEUIDX')
-        run: echo "sym=$(echo '${{ inputs.mode }}' | grep -oE '(XAUUSD|EURUSD|GBPUSD|USA500IDXUSD|USATECHIDXUSD|USA30IDXUSD|DEUIDXEUR|AUDUSD|NZDUSD)' | head -1)" >> "$GITHUB_OUTPUT"
+        run: echo "sym=$(echo '${{ inputs.mode }}' | grep -oE '(XAUUSD|EURUSD|GBPUSD|USA500IDXUSD|USATECHIDXUSD|USA30IDXUSD|DEUIDXEUR|AUDUSD|NZDUSD|[A-Z]+USUSD)' | head -1)" >> "$GITHUB_OUTPUT"
       - name: Кеш хвилинок
         if: steps.duka.outputs.sym != ''
         uses: actions/cache@v4
