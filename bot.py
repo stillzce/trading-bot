@@ -2770,6 +2770,9 @@ def main():
     elif mode == "evt":
         import evt
         evt.run(arg)
+    elif mode == "vwx":
+        import vwx
+        vwx.run(arg)
     elif mode == "vwapx":
         import vwapx
         vwapx.run(arg)
