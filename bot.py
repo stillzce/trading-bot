@@ -2749,6 +2749,9 @@ def main():
     elif mode == "sessx":
         import sessx
         sessx.run(arg)
+    elif mode == "ideas":
+        import ideas
+        ideas.run(arg)
     elif mode == "tom":
         import tom
         tom.run(arg)
