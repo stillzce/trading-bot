@@ -2749,6 +2749,12 @@ def main():
     elif mode == "sessx":
         import sessx
         sessx.run(arg)
+    elif mode == "tom":
+        import tom
+        tom.run(arg)
+    elif mode == "vwapx":
+        import vwapx
+        vwapx.run(arg)
     elif mode == "revlab":
         import revlab
         revlab.run(arg)

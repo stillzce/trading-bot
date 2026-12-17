@@ -18,7 +18,7 @@ SESS = {  # tz, відкриття (хв), закриття (хв)
     "DEUIDXEUR": ("Europe/Berlin", 540, 1045), "EURUSD": ("America/New_York", 570, 955), "GBPUSD": ("America/New_York", 570, 955),
 }
 EXITS = ["tp1", "tp2", "tp3", "tp5", "mid", "eod", "tr15", "tr30", "tr60"]
-COLS = ["t", "nr7", "inside", "dom", "dom_end", "rt", "N", "conf", "stp", "side", "part", "risk_bp", "delay", "dow", "rng_rel", "gap", "prev_ret", "first_dir", "trend20",
+COLS = ["t", "vwap_d", "wt5", "nr7", "inside", "dom", "dom_end", "rt", "N", "conf", "stp", "side", "part", "risk_bp", "delay", "dow", "rng_rel", "gap", "prev_ret", "first_dir", "trend20",
         "vol_pct", "pos_pd", "on_pos"] + EXITS + ["mfe"]
 
 
@@ -39,11 +39,16 @@ def run(arg):
         import mtfx
         mtfx.POINT[sym] = 1e-5 if sym != "USDJPY" else 1e-3
     m1, _ = load_any(sym)
-    m1 = m1[["open", "high", "low", "close"]]
+    m1 = m1[["open", "high", "low", "close", "volume"]] if "volume" in m1 else m1[["open", "high", "low", "close"]]
     tz, s0, s1 = SESS[sym]
     cost = ACOST[sym]
     o, h, l, c = (m1[k].to_numpy().astype(np.float64) for k in ("open", "high", "low", "close"))
     n = len(c)
+    vol = m1["volume"].to_numpy().astype(np.float64) if "volume" in m1 else np.ones(n)
+    vol = np.where(vol > 0, vol, 1.0)
+    import deep as _deep
+    nb5 = n // 5
+    w15, _ = _deep.wt_nb(h[:nb5 * 5].reshape(nb5, 5).max(1), l[:nb5 * 5].reshape(nb5, 5).min(1), c[:nb5 * 5].reshape(nb5, 5)[:, -1], 14, 28)
     loc = m1.index.tz_convert(tz)
     lm = (loc.hour * 60 + loc.minute).to_numpy()
     ld = loc.normalize().tz_localize(None).to_numpy()
@@ -97,6 +102,10 @@ def run(arg):
                 if ent < 0:
                     continue
                 e = c[ent]
+                tpv = (h[i0:ent + 1] + l[i0:ent + 1] + c[i0:ent + 1]) / 3
+                vwe = float((tpv * vol[i0:ent + 1]).sum() / vol[i0:ent + 1].sum())
+                kb = (ent + 1) // 5 - 1
+                wt5 = float(side * w15[kb]) if 0 <= kb < nb5 else np.nan
                 for stp in ("opp", "mid"):
                     sp = (rl if side == 1 else rh) if stp == "opp" else (rh + rl) / 2
                     R = side * (e - sp)
@@ -107,7 +116,7 @@ def run(arg):
                                      risk_bp=R / e * 1e4, delay=ent - ri, dow=int(dt.dayofweek), rng_rel=(rh - rl) / r.atr,
                                      gap=side * (o[i0] - r.pc) / r.atr, prev_ret=side * (r.pc - r.po) / r.atr, first_dir=int(fd * side),
                                      trend20=side * (o[i0] - r.sma20) / r.atr, vol_pct=r.vol_pct,
-                                     nr7=int(r.nr7), inside=int(r.inside), dom=int(r.dom), dom_end=int(r.dom_end),
+                                     vwap_d=side * (e - vwe) / R, wt5=wt5, nr7=int(r.nr7), inside=int(r.inside), dom=int(r.dom), dom_end=int(r.dom_end),
                                      pos_pd=((e - r.pl) / (r.ph - r.pl)) if side == 1 else ((r.ph - e) / (r.ph - r.pl)),
                                      on_pos=(((e - onl) / (onh - onl)) if side == 1 else ((onh - e) / (onh - onl))) if onh > onl else np.nan))
     print("TRADES", len(rows), round(time.time() - t0), flush=True)
