@@ -2773,6 +2773,12 @@ def main():
     elif mode == "vwx":
         import vwx
         vwx.run(arg)
+    elif mode == "nite":
+        import nite
+        nite.run(arg)
+    elif mode == "w52":
+        import w52
+        w52.run(arg)
     elif mode == "vwapx":
         import vwapx
         vwapx.run(arg)
