@@ -18,16 +18,26 @@ SESS = {  # tz, відкриття (хв), закриття (хв)
     "DEUIDXEUR": ("Europe/Berlin", 540, 1045), "EURUSD": ("America/New_York", 570, 955), "GBPUSD": ("America/New_York", 570, 955),
 }
 EXITS = ["tp1", "tp2", "tp3", "tp5", "mid", "eod", "tr15", "tr30", "tr60"]
-COLS = ["t", "N", "conf", "stp", "side", "part", "risk_bp", "delay", "dow", "rng_rel", "gap", "prev_ret", "first_dir", "trend20",
+COLS = ["t", "nr7", "inside", "dom", "dom_end", "rt", "N", "conf", "stp", "side", "part", "risk_bp", "delay", "dow", "rng_rel", "gap", "prev_ret", "first_dir", "trend20",
         "vol_pct", "pos_pd", "on_pos"] + EXITS + ["mfe"]
 
 
 def run(arg):
-    sym = arg.split(":")[0]
+    p = arg.split(":")
+    sym = p[0]
+    if len(p) >= 4 and p[1]:
+        SESS[sym] = (p[1].replace("_", "/"), int(p[2]), int(p[3]))
+    if len(p) >= 5 and p[4]:
+        ACOST[sym] = float(p[4])
+    if sym.endswith("USDT") and sym not in ACOST:
+        ACOST[sym] = 0.0  # для крипти витрати рахуються відсотком нижче
     t0 = time.time()
     if sym in ("DEUIDXEUR", "USA30IDXUSD"):
         import mtfx
         mtfx.POINT[sym] = 1e-3
+    if sym in ("AUDUSD", "NZDUSD", "USDJPY"):
+        import mtfx
+        mtfx.POINT[sym] = 1e-5 if sym != "USDJPY" else 1e-3
     m1, _ = load_any(sym)
     m1 = m1[["open", "high", "low", "close"]]
     tz, s0, s1 = SESS[sym]
@@ -57,6 +67,11 @@ def run(arg):
     sd["atr"] = tr.rolling(14).mean().shift(1)
     sd["vol_pct"] = tr.rolling(100, min_periods=20).rank(pct=True).shift(1)
     sd["sma20"] = sd.c.rolling(20).mean().shift(1)
+    sd["nr7"] = (tr <= tr.rolling(7).min()).shift(1).fillna(False).astype(int)  # учорашня сесія — найвужча за 7
+    sd["inside"] = ((sd.h <= sd.h.shift(1)) & (sd.l >= sd.l.shift(1))).shift(1).fillna(False).astype(int)
+    mon = pd.Series(sd.index.to_period("M"), index=sd.index)
+    sd["dom"] = mon.groupby(mon).cumcount() + 1
+    sd["dom_end"] = mon.groupby(mon).cumcount(ascending=False) + 1
     sd["pc"], sd["ph"], sd["pl"], sd["po"] = sd.c.shift(1), sd.h.shift(1), sd.l.shift(1), sd.o.shift(1)
     rows = []
     for i0, i1, a, dt in days:
@@ -92,6 +107,7 @@ def run(arg):
                                      risk_bp=R / e * 1e4, delay=ent - ri, dow=int(dt.dayofweek), rng_rel=(rh - rl) / r.atr,
                                      gap=side * (o[i0] - r.pc) / r.atr, prev_ret=side * (r.pc - r.po) / r.atr, first_dir=int(fd * side),
                                      trend20=side * (o[i0] - r.sma20) / r.atr, vol_pct=r.vol_pct,
+                                     nr7=int(r.nr7), inside=int(r.inside), dom=int(r.dom), dom_end=int(r.dom_end),
                                      pos_pd=((e - r.pl) / (r.ph - r.pl)) if side == 1 else ((r.ph - e) / (r.ph - r.pl)),
                                      on_pos=(((e - onl) / (onh - onl)) if side == 1 else ((onh - e) / (onh - onl))) if onh > onl else np.nan))
     print("TRADES", len(rows), round(time.time() - t0), flush=True)
@@ -104,6 +120,8 @@ def run(arg):
     iend = df.i1.to_numpy().astype(np.int64)
     R = df.R.to_numpy()
     e = c[ent]
+    if sym.endswith("USDT"):
+        cost = 0.0008 * e  # Binance ф'ючерси: ~0,04% тейкер ×2 (вхід + вихід)
     z = np.zeros(len(df), np.int64)
     for ex in EXITS:
         if ex.startswith("tp"):
@@ -118,6 +136,32 @@ def run(arg):
             k = int(ex[2:])
             pnl = sim(h, l, c, ent, side, sp, np.zeros(len(df)), iend, np.ones(len(df), np.int64), np.full(len(df), k, np.int64))
         df[ex] = (pnl - cost) / R
+    # «ретест»: після сигналу чекаємо до 60 хв відкату до межі пробою, вхід лімітом на межі, той самий стоп, вихід у кінці дня
+    lvl = np.where(side == 1, df.rh, df.rl).astype(np.float64)
+    rt = np.full(len(df), np.nan)
+    cst = cost if np.ndim(cost) else np.full(len(df), cost)
+    for k in range(len(df)):
+        i, s_, L, S, j1 = ent[k], side[k], lvl[k], sp[k], iend[k]
+        jj = -1
+        for j in range(i + 1, min(j1, i + 60) + 1):
+            if (s_ == 1 and l[j] <= L) or (s_ == -1 and h[j] >= L):
+                jj = j
+                break
+        if jj < 0:
+            continue
+        RR = s_ * (L - S)
+        if RR <= 0:
+            continue
+        px = c[j1]
+        if (s_ == 1 and l[jj] <= S) or (s_ == -1 and h[jj] >= S):
+            px = S
+        else:
+            for j in range(jj + 1, j1 + 1):
+                if (s_ == 1 and l[j] <= S) or (s_ == -1 and h[j] >= S):
+                    px = S
+                    break
+        rt[k] = (s_ * (px - L) - cst[k]) / RR
+    df["rt"] = rt
     # максимум у плюс до кінця сесії (без урахування стопу) — для розуміння потенціалу
     df["mfe"] = [((h[i + 1:j + 1].max() - c[i]) if s == 1 else (c[i] - l[i + 1:j + 1].min())) / rr if j > i else 0
                  for i, j, s, rr in zip(ent, iend, side, R)]

@@ -2746,6 +2746,9 @@ def main():
     elif mode == "asia2":
         import asia2
         asia2.run(arg)
+    elif mode == "sessx":
+        import sessx
+        sessx.run(arg)
     elif mode == "revlab":
         import revlab
         revlab.run(arg)

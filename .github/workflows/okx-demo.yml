@@ -45,13 +45,13 @@ jobs:
           python-version: "3.12"
           cache: pip
 
-      - run: pip install -r requirements.txt && if [[ "${{ inputs.mode }}" == turtleml* || "${{ inputs.mode }}" == fxml* ]]; then pip install scikit-learn; fi; if [[ "${{ inputs.mode }}" == deep* || "${{ inputs.mode }}" == dtr* || "${{ inputs.mode }}" == intra* || "${{ inputs.mode }}" == orb2* || "${{ inputs.mode }}" == asia2* ]]; then pip install numba; fi
+      - run: pip install -r requirements.txt && if [[ "${{ inputs.mode }}" == turtleml* || "${{ inputs.mode }}" == fxml* ]]; then pip install scikit-learn; fi; if [[ "${{ inputs.mode }}" == deep* || "${{ inputs.mode }}" == dtr* || "${{ inputs.mode }}" == intra* || "${{ inputs.mode }}" == orb2* || "${{ inputs.mode }}" == asia2* || "${{ inputs.mode }}" == sessx* ]]; then pip install numba; fi
 
       # кеш хвилинок Dukascopy (золото, індекси, валюти) — один ключ на інструмент
       - name: Інструмент для кешу
         id: duka
         if: contains(inputs.mode, 'USD') || contains(inputs.mode, 'DEUIDX')
-        run: echo "sym=$(echo '${{ inputs.mode }}' | grep -oE '(XAUUSD|EURUSD|GBPUSD|USA500IDXUSD|USATECHIDXUSD|USA30IDXUSD|DEUIDXEUR)' | head -1)" >> "$GITHUB_OUTPUT"
+        run: echo "sym=$(echo '${{ inputs.mode }}' | grep -oE '(XAUUSD|EURUSD|GBPUSD|USA500IDXUSD|USATECHIDXUSD|USA30IDXUSD|DEUIDXEUR|AUDUSD|NZDUSD)' | head -1)" >> "$GITHUB_OUTPUT"
       - name: Кеш хвилинок
         if: steps.duka.outputs.sym != ''
         uses: actions/cache@v4

@@ -13,7 +13,7 @@ import requests
 import mtfv2
 
 COST = {"EURUSD": 0.0001, "GBPUSD": 0.00015, "XAUUSD": 0.0003, "USA500IDXUSD": 0.0002, "USATECHIDXUSD": 0.0002}
-POINT = {"EURUSD": 1e-5, "GBPUSD": 1e-5, "XAUUSD": 1e-3, "USA500IDXUSD": 1e-3, "USATECHIDXUSD": 1e-3}
+POINT = {"AUDUSD": 1e-5, "NZDUSD": 1e-5, "EURUSD": 1e-5, "GBPUSD": 1e-5, "XAUUSD": 1e-3, "USA500IDXUSD": 1e-3, "USATECHIDXUSD": 1e-3}
 S = requests.Session()
 
 
