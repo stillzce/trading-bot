@@ -2791,6 +2791,12 @@ def main():
     elif mode == "ibsd":
         import ibs
         ibs.run_daily(arg)
+    elif mode == "pairs":
+        import pairs
+        pairs.run(arg)
+    elif mode == "dly":
+        import dly
+        dly.run(arg)
     elif mode == "vwapx":
         import vwapx
         vwapx.run(arg)
