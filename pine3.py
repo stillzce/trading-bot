@@ -175,16 +175,25 @@ def summary(name, cfg, idx, ent, ret, side_arr, split_t):
     yrs_n = (t[-1] - t[0]).days / 365.25
     cagr = float((eq[-1] ** (1 / max(yrs_n, 0.5)) - 1) * 100) if eq[-1] > 0 else -100.0
     ys = pd.Series(ret, index=t.year).groupby(level=0).sum()
+    if DUMP and cfg.split("|")[0] in ("1h", "4h", "1D"):
+        for tt, rr, ss in zip(t, ret, side_arr):
+            print("TD " + json.dumps(dict(s=name, cfg=cfg, d=str(tt)[:16], r=round(float(rr) * 100, 3), sd=int(ss))))
     print("AG " + json.dumps(dict(s=name, cfg=cfg, all=st(ret), tr=st(ret[~part]), te=st(ret[part]),
                                   long=st(ret[side_arr == 1]), short=st(ret[side_arr == -1]),
                                   cagr=round(cagr, 2), dd=round(dd, 1), ypos=f"{int((ys > 0).sum())}/{len(ys)}")), flush=True)
 
 
+DUMP = False
+SLIP = 0.0
 HTF = {"5min": "15min", "15min": "1h", "1h": "4h", "4h": "1D", "1D": "1W"}
 
 
 def run(arg):
-    sym = arg.split(":")[0]
+    parts = arg.split(":")
+    sym = parts[0]
+    global DUMP, SLIP
+    DUMP = "dump" in parts
+    SLIP = next((float(p[4:]) for p in parts if p.startswith("slip")), 0.0)
     import mtfx
     if sym in ("USA30IDXUSD", "XAGUSD"):
         mtfx.POINT[sym] = 1e-3
@@ -202,6 +211,7 @@ def run(arg):
         idx = b.index
         price = c
         cost_frac = np.full(len(c), 0.0008) if pct else ACOST[sym] / price  # повні витрати угоди як частка ціни
+        cost_frac = cost_frac + 2 * SLIP / 100  # додаткове проковзування (у % за сторону)
         comm = float(np.median(cost_frac)) / 2  # за сторону (для eVe)
         A = atr(h, l, c, 14)
         # ---------------- eVe
