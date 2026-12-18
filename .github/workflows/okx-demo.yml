@@ -120,6 +120,14 @@ jobs:
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then MODE="${{ inputs.mode }}"; fi
           python bot.py "$MODE"
 
+      - name: Вивантаження даних
+        if: always() && startsWith(inputs.mode, 'fxexport')
+        uses: actions/upload-artifact@v4
+        with:
+          name: fxexport
+          path: out/
+          if-no-files-found: ignore
+
       - name: Графіки для розбору
         if: always() && inputs.mode == 'tradesdoc'
         uses: actions/upload-artifact@v4

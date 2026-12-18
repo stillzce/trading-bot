@@ -2800,6 +2800,9 @@ def main():
     elif mode == "wst":
         import wst
         wst.run(arg)
+    elif mode == "fxexport":
+        import fxexport
+        fxexport.run(arg)
     elif mode == "propfx":
         import propfx
         propfx.run(arg)
