@@ -2797,6 +2797,9 @@ def main():
     elif mode == "dly":
         import dly
         dly.run(arg)
+    elif mode == "wst":
+        import wst
+        wst.run(arg)
     elif mode == "vwapx":
         import vwapx
         vwapx.run(arg)
