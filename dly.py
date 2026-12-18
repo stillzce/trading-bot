@@ -77,21 +77,23 @@ def run(arg):
                         base=round(float(base * 100), 3)))
     # ---- tsmom
     P = pd.DataFrame(closes).sort_index()
-    R = P.pct_change(fill_method=None)
-    vol = R.rolling(60).std() * np.sqrt(252)
-    mret = P.resample("ME").last()
+    # дохід і волатильність кожного ринку — по його власних торгових днях (інакше вихідні BTC/FX дають NaN у вікнах)
+    R = pd.DataFrame({t: s.pct_change() for t, s in closes.items()}).sort_index()
+    vol = pd.DataFrame({t: s.pct_change().rolling(60).std() * np.sqrt(252) for t, s in closes.items()}).sort_index().ffill()
+    mret = P.ffill().resample("ME").last()
     sig12 = np.sign(mret.pct_change(12, fill_method=None))
     for mode in ("ls", "long"):
         sg = sig12 if mode == "ls" else sig12.clip(lower=0)
         w = (sg / (vol.resample("ME").last() / 0.10)).shift(0)  # розмір на кінець місяця
         w = w.clip(-2, 2)
         wd = w.reindex(R.index, method="ffill").shift(1)
+        wd = wd.where(R.notna())
         n_act = wd.notna().sum(axis=1).replace(0, np.nan)
         port = (wd * R).sum(axis=1) / n_act
         port = port[n_act.notna()]
         pr(dict(f="tsmom", tk="PORT", v=mode, eq=eqs(port), n_assets=int(n_act.max())))
         for t in P.columns:
-            pr(dict(f="tsmom", tk=t, v=mode, eq=eqs((wd[t] * R[t]).dropna())))
+            pr(dict(f="tsmom", tk=t, v=mode, eq=eqs((wd[t] * R[t]).dropna(), 365 if t in ("BTC-USD",) else 252)))
     pr(dict(f="tsmom", tk="SPY", v="buyhold", eq=eqs(R["SPY"].dropna())))
     # ---- opex
     for t in ("SPY", "QQQ"):
