@@ -2800,6 +2800,9 @@ def main():
     elif mode == "wst":
         import wst
         wst.run(arg)
+    elif mode == "propfx":
+        import propfx
+        propfx.run(arg)
     elif mode == "pine3":
         import pine3
         pine3.run(arg)
