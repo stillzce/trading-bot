@@ -22,7 +22,8 @@ def ema(x, n):
 
 def load_any(sym):
     now = pd.Timestamp.now(tz="UTC")
-    frm = pd.Timestamp("2019-10-01", tz="UTC")
+    import os
+    frm = pd.Timestamp(os.environ.get("HIST_FROM", "2019-10-01"), tz="UTC")
     if sym.endswith("USDT"):
         import mtffeat
         m1, _, _ = mtffeat.load(sym, frm, now, now)

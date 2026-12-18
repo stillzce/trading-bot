@@ -2442,6 +2442,9 @@ def _diag_one(src, sym, tf, win=""):
 def main():
     mode = sys.argv[1] if len(sys.argv) > 1 else "loop"
     mode, _, arg = mode.partition(":")
+    if "@" in arg:  # напр. ibs:USATECHIDXUSD@2012-01-01 — довша історія для досліджень
+        arg, _, hf = arg.partition("@")
+        os.environ["HIST_FROM"] = hf
     if mode == "test":
         send_text("✅ Бот на зв'язку")
         return
@@ -2779,6 +2782,15 @@ def main():
     elif mode == "w52":
         import w52
         w52.run(arg)
+    elif mode == "ibs":
+        import ibs
+        ibs.run(arg)
+    elif mode == "xm":
+        import ibs
+        ibs.run_xm(arg)
+    elif mode == "ibsd":
+        import ibs
+        ibs.run_daily(arg)
     elif mode == "vwapx":
         import vwapx
         vwapx.run(arg)
