@@ -1,0 +1,52 @@
+name: fxdata
+run-name: fxdata ${{ inputs.sym }}
+
+# Вивантаження хвилинок Dukascopy у M5 (npz) у гілку data-fx — для локальних досліджень.
+on:
+  workflow_dispatch:
+    inputs:
+      sym:
+        description: "EURUSD / GBPUSD / ..."
+        default: "EURUSD"
+      from:
+        description: "дата початку"
+        default: "2015-01-01"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fxdata-${{ inputs.sym }}
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Кеш хвилинок (з ${{ inputs.from }})
+        uses: actions/cache@v4
+        with:
+          path: duka_cache
+          key: duka15-${{ inputs.sym }}-${{ github.run_id }}
+          restore-keys: |
+            duka15-${{ inputs.sym }}-
+            duka-${{ inputs.sym }}-v1
+      - run: python bot.py "fxexport:${{ inputs.sym }}@${{ inputs.from }}"
+      - name: Записати в гілку data-fx
+        run: |
+          mkdir -p /tmp/d && cp out/*.npz /tmp/d/ && cp out/daily_yf.csv /tmp/d/ 2>/dev/null || true
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git fetch origin data-fx || true
+          if git rev-parse --verify origin/data-fx >/dev/null 2>&1; then git checkout -B data-fx origin/data-fx; else git checkout --orphan data-fx; git rm -rf . -q; fi
+          cp /tmp/d/* .
+          git add *.npz *.csv 2>/dev/null || git add *.npz
+          git commit -m "fxdata ${{ inputs.sym }} з ${{ inputs.from }}" || exit 0
+          for i in 1 2 3; do git push origin data-fx && break; git pull --rebase origin data-fx; done
