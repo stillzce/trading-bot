@@ -2830,9 +2830,15 @@ def main():
     elif mode == "mtfst4":
         import mtfst4
         mtfst4.run(arg)
+    elif mode == "mtfst5":
+        import mtfst5
+        mtfst5.run(arg)
     elif mode == "mtfst4":
         import mtfst4
         mtfst4.run(arg)
+    elif mode == "mtfst5":
+        import mtfst5
+        mtfst5.run(arg)
     elif mode == "vwapx":
         import vwapx
         vwapx.run(arg)
