@@ -2710,6 +2710,9 @@ def main():
     elif mode == "turtleflow":
         import turtleflow
         turtleflow.run(src)
+    elif mode == "turtlev":
+        import turtlev
+        turtlev.run(src)
     elif mode == "tradesdoc":
         import tradesdoc
         tradesdoc.run(src)
