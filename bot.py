@@ -2839,6 +2839,12 @@ def main():
     elif mode == "trendwd":
         import trendwd
         trendwd.run(arg)
+    elif mode == "trendwd2":
+        import trendwd2
+        trendwd2.run(arg)
+    elif mode == "octo2":
+        import octo2
+        octo2.run(arg)
     elif mode == "mtfst4":
         import mtfst4
         mtfst4.run(arg)
