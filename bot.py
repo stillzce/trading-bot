@@ -2821,6 +2821,9 @@ def main():
     elif mode == "mtfst":
         import mtfst
         mtfst.run(arg)
+    elif mode == "mtfst2":
+        import mtfst2
+        mtfst2.run(arg)
     elif mode == "vwapx":
         import vwapx
         vwapx.run(arg)
