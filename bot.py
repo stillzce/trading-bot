@@ -2815,6 +2815,9 @@ def main():
     elif mode == "renko":
         import renko
         renko.run(arg)
+    elif mode == "mtfst":
+        import mtfst
+        mtfst.run(arg)
     elif mode == "vwapx":
         import vwapx
         vwapx.run(arg)
