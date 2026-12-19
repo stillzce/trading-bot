@@ -270,7 +270,8 @@ def crowd_arrays(m1, fund, met):
     return out
 
 
-def run_ctx(sym, m1, fund, met, crowd):
+def run_ctx(sym, m1, fund, met, crowd, rnd=False):
+    rng = np.random.default_rng(5)
     D, cbs = prep(m1, (3.0,))
     n = len(m1)
     idx = m1.index
@@ -336,6 +337,22 @@ def run_ctx(sym, m1, fund, met, crowd):
             row = {"tf": TFS[j], "s": side, "te": int(idx[i] >= split_t), "t": str(idx[i])[:16],
                    "orig": [round(float(x), 3) for x in orig], "f": f}
             print("SG", json.dumps(row, separators=(",", ":")))
+            if rnd:
+                for _ in range(3):
+                    lo_, hi_ = max(520, k - 2000), min(len(d["c"]) - 3, k + 2000)
+                    if hi_ <= lo_:
+                        break
+                    k2 = int(rng.integers(lo_, hi_)); i2 = int(d["iend"][k2])
+                    p2d, p2w = Dd["ptr"][i2], Wd["ptr"][i2]
+                    if p2d < 30 or p2w < 30:
+                        continue
+                    e2 = d["c"][k2]; s2 = e2 - side * (R / e) * e2
+                    o2 = exits(d["h"], d["l"], d["c"], d["st"][3.0], d["atr"], k2, e2, s2, side, 200) - costf(sym, e2) / abs(e2 - s2)
+                    print("RG", json.dumps({"tf": TFS[j], "s": side, "te": int(idx[i2] >= split_t), "t": str(idx[i2])[:16],
+                                            "orig": [round(float(x), 3) for x in o2],
+                                            "f": {"st_d": int(Dd["st"][p2d] * side), "wt_w": round(float(Wd["wt"][p2w] * side), 1),
+                                                  "er_d": round(float(er(Dd["c"], p2d, 20)), 3), "cR": round(costf(sym, e2) / abs(e2 - s2), 3),
+                                                  "hr": int(idx[i2].hour)}}, separators=(",", ":")))
 
 
 def run(arg):
@@ -346,4 +363,4 @@ def run(arg):
     if what == "sweep":
         run_sweep(sym, m1)
     else:
-        run_ctx(sym, m1, fund, met, crowd=sym.endswith("USDT"))
+        run_ctx(sym, m1, fund, met, crowd=sym.endswith("USDT"), rnd=(what == "ctxr"))
