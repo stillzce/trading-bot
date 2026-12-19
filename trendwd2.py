@@ -33,8 +33,8 @@ def ind(b, idx_close, minutes):
     pc = np.roll(c, 1); pc[0] = c[0]
     tr = np.maximum(h - l, np.maximum(np.abs(h - pc), np.abs(l - pc)))
     st = M.supertrend(h, l, c, M.rma(tr, 10), 3.0)
-    end_t = (b.index + pd.Timedelta(minutes=minutes)).asi8
-    ptr = np.searchsorted(end_t, idx_close.asi8, side="right") - 1
+    end_t = b.index + pd.Timedelta(minutes=minutes)
+    ptr = end_t.searchsorted(idx_close, side="right") - 1
     return dict(c=c, wt=wt, wt2=wt2, st=st, ptr=ptr)
 
 

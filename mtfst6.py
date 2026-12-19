@@ -251,8 +251,9 @@ def tfd_bars(b, idx, minutes):
     tr = np.maximum(h - l, np.maximum(np.abs(h - pc), np.abs(l - pc)))
     st = M.supertrend(h, l, c, M.rma(tr, 10), 3.0)
     # остання ЗАКРИТА свічка на хвилині i
+    # УВАГА: не через asi8 — у pandas 3 одиниця індексу може бути не ns (була помилка «зазирання в майбутнє»)
     end_t = b.index + pd.Timedelta(minutes=minutes)
-    ptr = np.searchsorted(end_t.asi8, idx.asi8 + 60_000_000_000, side="right") - 1
+    ptr = end_t.searchsorted(idx + pd.Timedelta(minutes=1), side="right") - 1
     return dict(c=c, wt=wt, st=st, ptr=ptr)
 
 
