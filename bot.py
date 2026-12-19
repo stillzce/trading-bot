@@ -2836,6 +2836,9 @@ def main():
     elif mode == "mtfst6":
         import mtfst6
         mtfst6.run(arg)
+    elif mode == "trendwd":
+        import trendwd
+        trendwd.run(arg)
     elif mode == "mtfst4":
         import mtfst4
         mtfst4.run(arg)
