@@ -2875,6 +2875,9 @@ def main():
     elif mode == "okxpf2":
         import okxpf2
         okxpf2.run(arg)
+    elif mode == "orblim":
+        import orblim
+        orblim.run(arg)
     elif mode == "mtfst4":
         import mtfst4
         mtfst4.run(arg)
