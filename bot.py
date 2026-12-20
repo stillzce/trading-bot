@@ -2848,6 +2848,9 @@ def main():
     elif mode == "amd":
         import amd
         amd.run(arg)
+    elif mode == "vwap9":
+        import vwap9
+        vwap9.run(arg)
     elif mode == "mtfst4":
         import mtfst4
         mtfst4.run(arg)
