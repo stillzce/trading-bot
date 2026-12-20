@@ -75,7 +75,10 @@ def run(arg):
     sym, what = p[0], p[1]
     from wtx import load_any
     import mtfx
-    mtfx.POINT.setdefault("DEUIDXEUR", 1e-3)
+    for k_, v_ in {"DEUIDXEUR": 1e-3, "USDJPY": 1e-3, "USA30IDXUSD": 1e-3, "XAGUSD": 1e-3, "LIGHTCMDUSD": 1e-3}.items():
+        mtfx.POINT.setdefault(k_, v_)
+    for k_, v_ in {"USDJPY": 0.012, "USA30IDXUSD": 3.0, "XAGUSD": 0.03, "LIGHTCMDUSD": 0.04}.items():
+        M.COST.setdefault(k_, v_)
     m1, _ = load_any(sym)
     m1 = m1.astype(np.float64)
     agg = {"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}

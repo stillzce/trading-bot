@@ -2860,6 +2860,9 @@ def main():
     elif mode == "pine5":
         import pine5
         pine5.run(arg)
+    elif mode == "okxlist":
+        import okxlist
+        okxlist.run(arg)
     elif mode == "mtfst4":
         import mtfst4
         mtfst4.run(arg)
