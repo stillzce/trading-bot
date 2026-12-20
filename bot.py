@@ -2854,6 +2854,9 @@ def main():
     elif mode == "vwap920":
         import vwap920
         vwap920.run(arg)
+    elif mode == "pine4":
+        import pine4
+        pine4.run(arg)
     elif mode == "mtfst4":
         import mtfst4
         mtfst4.run(arg)
