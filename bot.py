@@ -2863,6 +2863,9 @@ def main():
     elif mode == "okxlist":
         import okxlist
         okxlist.run(arg)
+    elif mode == "okxpf":
+        import okxpf
+        okxpf.run(arg)
     elif mode == "mtfst4":
         import mtfst4
         mtfst4.run(arg)
