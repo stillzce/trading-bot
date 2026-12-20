@@ -51,12 +51,18 @@ def run(arg):
     m1, _ = load_any(sym)
     base = m1[["open", "high", "low", "close", "volume"]].astype(np.float64)
     pct = sym.endswith("USDT")
-    agg = {"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}
     print("DATA", sym, len(base), base.index[0], base.index[-1], flush=True)
+    strategies(base, sym, None if not pct else 0.0012)
+
+
+def strategies(base, sym, cf_frac=None):
+    """cf_frac — витрати на коло в частках ціни (None — спред Dukascopy з M.COST)."""
+    pct = cf_frac is not None
+    agg = {"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}
     # AlphaTrend D1
     b = base.resample("1D").agg(agg).dropna()
     idx = b.index; o, h, l, c, v = (b[k].to_numpy() for k in ("open", "high", "low", "close", "volume"))
-    cf = 0.0012 if pct else M.COST[sym] / c[-1]
+    cf = cf_frac if pct else M.COST[sym] / c[-1]
     at_ = sma(tr_(h, l, c), 14)
     cond = mfi(h, l, c, np.where(v > 0, v, 1.0), 14) >= 50
     upT, dnT = l - at_, h + at_
@@ -80,7 +86,7 @@ def run(arg):
     b = base.resample("4h").agg(agg).dropna()
     idx = b.index; o, h, l, c = (b[k].to_numpy() for k in ("open", "high", "low", "close"))
     n = len(c)
-    cost = np.full(n, 0.0012) if pct else M.COST[sym] / c
+    cost = np.full(n, cf_frac) if pct else M.COST[sym] / c
     A = atr(h, l, c, 14)
     hb = b.resample("1D").agg(agg).dropna()
     he = pd.Series(ema(hb.close.to_numpy(), 200), index=hb.index).shift(1).reindex(idx, method="ffill").to_numpy()
