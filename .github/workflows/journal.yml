@@ -1,0 +1,42 @@
+name: journal
+
+# Після кожного дослідницького прогону записує його в журнал бектестів (journal/runs.jsonl).
+# Живий бот і службові режими пропускаються в journal/collect.py. Сам бот цей workflow не чіпає.
+on:
+  workflow_run:
+    workflows: [okx-demo, vwapema-backtest, vwapday]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "ID прогону, який треба записати вручну"
+        required: true
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: journal
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.event != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Записати прогін у журнал
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python journal/collect.py "${{ inputs.run_id || github.event.workflow_run.id }}"
+
+      - name: Закомітити
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add journal/runs.jsonl 2>/dev/null || exit 0
+          git commit -m "journal: прогін ${{ inputs.run_id || github.event.workflow_run.id }}" || exit 0
+          for i in 1 2 3; do git pull --rebase origin "${GITHUB_REF_NAME}" && git push origin "HEAD:${GITHUB_REF_NAME}" && break; sleep 5; done
