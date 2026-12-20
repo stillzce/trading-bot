@@ -2866,6 +2866,9 @@ def main():
     elif mode == "okxpf":
         import okxpf
         okxpf.run(arg)
+    elif mode == "dukah":
+        import dukah
+        dukah.run(arg)
     elif mode == "mtfst4":
         import mtfst4
         mtfst4.run(arg)
