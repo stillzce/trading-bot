@@ -2845,6 +2845,9 @@ def main():
     elif mode == "octo2":
         import octo2
         octo2.run(arg)
+    elif mode == "amd":
+        import amd
+        amd.run(arg)
     elif mode == "mtfst4":
         import mtfst4
         mtfst4.run(arg)
