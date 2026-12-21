@@ -1,0 +1,45 @@
+name: mstr0data
+
+# Дослідження MSTR0: M5 Dukascopy з 2019 року по його активах -> гілка data-mstr0.
+# Працює лише в гілці research/mstr0-data, main і бота не чіпає.
+on:
+  push:
+    branches: [research/mstr0-data]
+    paths: [.github/workflows/mstr0data.yml]
+
+permissions:
+  contents: write
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        sym: [USDJPY, XAUUSD, LIGHTCMDUSD, USATECHIDXUSD, USA500IDXUSD, DEUIDXEUR, JPNIDXJPY, NZDUSD, AUDUSD]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: python -c "import fxexport; fxexport.run('${{ matrix.sym }}')"
+        env:
+          HIST_FROM: "2019-01-01"
+      - name: Записати в гілку data-mstr0
+        run: |
+          mkdir -p /tmp/d && cp out/*.npz /tmp/d/
+          rm -rf /tmp/r && git init -q /tmp/r && cd /tmp/r
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}"
+          for i in 1 2 3 4 5 6 7 8; do
+            if git fetch -q --depth 1 origin data-mstr0; then git checkout -q -B data-mstr0 FETCH_HEAD; else git checkout -q --orphan data-mstr0 || true; fi
+            cp /tmp/d/*.npz . && git add *.npz && git commit -q -m "M5 ${{ matrix.sym }}"
+            git push -q origin data-mstr0 && exit 0
+            sleep $((RANDOM % 15 + 5))
+          done
+          exit 1
