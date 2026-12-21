@@ -2713,6 +2713,12 @@ def main():
     elif mode == "turtlev":
         import turtlev
         turtlev.run(src)
+    elif mode == "m1lab":
+        import m1lab
+        m1lab.run(arg)
+    elif mode == "minell":
+        import minell
+        minell.run(arg)
     elif mode == "turtlelong":
         import turtlelong
         turtlelong.run(src)
