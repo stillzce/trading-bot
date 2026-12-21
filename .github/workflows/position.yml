@@ -1,0 +1,56 @@
+name: position
+
+# Супровід ручної позиції з position.json: лише повідомлення в Telegram. Основного бота не чіпає.
+# Зупинити: "active": false у position.json.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "23 * * * *"   # страховка, якщо ланцюжок запусків обірвався
+
+concurrency:
+  group: position
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - id: a
+        run: echo "active=$(jq -r .active position.json)" >> "$GITHUB_OUTPUT"
+      - if: steps.a.outputs.active == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - if: steps.a.outputs.active == 'true'
+        run: pip install -r requirements.txt
+      - if: steps.a.outputs.active == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: state
+          key: position-${{ github.run_id }}
+          restore-keys: position-
+      - if: steps.a.outputs.active == 'true'
+        env:
+          TG_TOKEN: ${{ secrets.TG_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID || '280593865' }}
+          STATE_FILE: state/position.json
+        run: |
+          mkdir -p state
+          python -u position.py
+      - if: always() && steps.a.outputs.active == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: state
+          key: position-${{ github.run_id }}
+      - name: Наступний запуск
+        if: success() && steps.a.outputs.active == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run position.yml --repo "${{ github.repository }}"

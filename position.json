@@ -1,0 +1,11 @@
+{
+  "id": "usdcad-short-2026-12-21",
+  "active": true,
+  "sym": "USDCAD",
+  "side": "SHORT",
+  "entry": 1.4381,
+  "since": "2026-12-21T20:53:00Z",
+  "base_tf": "4H",
+  "stop": null,
+  "risk_stop": null
+}
