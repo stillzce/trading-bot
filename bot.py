@@ -2716,6 +2716,9 @@ def main():
     elif mode == "m1lab":
         import m1lab
         m1lab.run(arg)
+    elif mode == "spike":
+        import spike
+        spike.run(arg)
     elif mode == "minell":
         import minell
         minell.run(arg)
