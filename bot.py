@@ -2719,6 +2719,9 @@ def main():
     elif mode == "spike":
         import spike
         spike.run(arg)
+    elif mode == "minell_chk":
+        import llchk
+        llchk.run(arg)
     elif mode == "minell":
         import minell
         minell.run(arg)
