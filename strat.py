@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Сигнали трьох стратегій у Telegram: ORB, «Хибний пробій + FVG», Octopus H4. Лише повідомлення, угод не відкриває.
+"""Сигнали чотирьох стратегій у Telegram: ORB, «Хибний пробій + FVG», Octopus H4, «Великий день». Лише повідомлення, угод не відкриває.
 Дані: живі свічки Dukascopy (bid) — те саме джерело, що й у бектестах. Налаштування: strategies.json.
 Окремий процес (strategies.yml): основного бота, демо OKX і position.py не чіпає."""
 import io
@@ -30,7 +30,9 @@ M = {
 }
 FX = {"EURUSD", "GBPUSD", "AUDUSD", "NZDUSD", "USDJPY"}
 ORB_SYMS, OCTO_SYMS = ("SPX", "NAS"), ("SPX", "NAS", "XAU")
-NAME = {"orb": "🟦 ORB", "fvg": "🟨 Хибний пробій", "octo": "🐙 Octopus H4"}
+NAME = {"orb": "🟦 ORB", "fvg": "🟨 Хибний пробій", "octo": "🐙 Octopus H4", "big": "🌊 Великий день"}
+BIG_SYMS, BIG_MOVE, BIG_STOP, BIG_END = ("EURUSD", "GBPUSD"), .7, .4, 960
+BIG_ENTRIES = ((180, 510), (510, 600))      # хвилини Нью-Йорка: рух 3:00→8:30 і 8:30→10:00 (Київ 10:00→15:30→17:00)
 # короткі та вихідні дні біржі США: ORB у них у тесті немає
 NYSE_OFF = {"2026-12-24", "2026-12-25", "2027-01-01", "2027-01-18", "2027-02-15", "2027-03-26", "2027-05-31", "2027-06-18",
             "2027-07-05", "2027-09-06", "2027-11-25", "2027-11-26", "2027-12-24"}
@@ -131,6 +133,28 @@ def fvg_step(o, bars, friday):
             o["r"] = float((x - e) / (e - st))
             ev.append((o["status"], t, x * s))
     return ev
+
+
+def big_atr(h1, today):
+    """Середній денний хід за 14 торгових днів до today (доба до 17:00 Нью-Йорка); короткі дні замінюємо попереднім."""
+    x = h1.copy()
+    x.index = x.index.tz_convert(NY).tz_localize(None) + pd.Timedelta(hours=7)
+    x = x[(x.index.dayofweek < 5) & (x.index < today)]
+    g = x.groupby(x.index.normalize())
+    r = (g["high"].max() - g["low"].min()).where(g.size() > 8).ffill()
+    return float(r.tail(14).mean()) if len(r) >= 14 else float("nan")
+
+
+def big_sig(m, t0, t1, atr):
+    """m: свічки одного дня, index — хвилина доби Нью-Йорка. → mv (рух у частках денного ходу) і s, e, st, якщо є вхід."""
+    k = m.index.to_numpy()
+    w = m[(k >= t0) & (k < t1)]
+    if len(w) == 0 or w.index[0] > t0 + 15 or w.index[-1] < t1 - 15 or not atr > 0:
+        return None
+    e = float(w["close"].iloc[-1])
+    mv = (e - float(w["open"].iloc[0])) / atr
+    s = 1 if mv > 0 else -1
+    return dict(mv=float(mv), hit=bool(abs(mv) >= BIG_MOVE), s=s, e=e, st=e - s * BIG_STOP * atr)
 
 
 def octo_bars(b, d):
@@ -551,6 +575,75 @@ def octo_cycle(src, cfg, st, now):
         q["pos"]["msg"] = signal((sym, b, f"Octopus · {M[sym][0]} · H4", [(e, "#d1d4dc", "вхід"), (sp, "#ef5350", "стоп"), (T, "#26a69a", "тейк")]), tx)
 
 
+def big_cycle(src, cfg, st, now):
+    """«Великий день»: сигнали без грошей, з обліком результату в R."""
+    n = now.tz_convert(NY)
+    d, mn = n.strftime("%Y-%m-%d"), n.hour * 60 + n.minute
+    if st.get("d") != d:
+        st.update(d=d, s={}, chk=[])
+    if n.weekday() > 4 or mn < 510 or mn > 1000:
+        return
+    at = lambda m: (pd.Timestamp(d) + m * MIN).tz_localize(NY).tz_convert(UTC)
+    if not st.get("hello"):
+        bot.send_text(f"{NAME['big']} · <b>додав, без грошей</b>\nEUR/USD і GBP/USD. О {hm(at(510))} та {hm(at(600))} дивлюсь, чи пройшла пара "
+                      f"≥70% середнього денного ходу. Якщо так, пишу вхід і стоп, а о {hm(at(BIG_END))} кажу закрити. "
+                      "Якщо сигналу немає, мовчу. Рахую результат сам, щоб побачити, як воно наживо.")
+        st["hello"] = True
+    for sym in BIG_SYMS:
+        q = st["s"].get(sym)
+        todo = [i for i, (_, b) in enumerate(BIG_ENTRIES) if mn >= b and f"{sym}{i}" not in st["chk"]]
+        if not todo and (not q or q.get("done")):
+            continue
+        x = src.get(sym, "1MIN")
+        x = x[x.index.tz_convert(NY).strftime("%Y-%m-%d") == d]
+        if len(x) == 0:
+            continue
+        y = x.copy()
+        loc = y.index.tz_convert(NY)
+        y.index = loc.hour * 60 + loc.minute
+        for i in todo:
+            t0, t1 = BIG_ENTRIES[i]
+            if y.index[-1] < t1 - 1 and mn < t1 + 3:
+                continue                                  # остання хвилина ще не прийшла
+            atr = big_atr(src.get(sym, "1HOUR"), pd.Timestamp(d))
+            r = big_sig(y, t0, t1, atr)
+            st["chk"].append(f"{sym}{i}")
+            print("big", sym, d, t1, round(atr, 5), r, flush=True)
+            if q or not r or not r["hit"]:
+                continue
+            if mn - t1 > 12:
+                q = st["s"][sym] = dict(done="late")       # у тесті день уже зайнятий, другого входу немає
+                if mn - t1 < 180:
+                    bot.send_text(f"{NAME['big']} · <b>{M[sym][0]}</b>: сигнал був о {hm(at(t1))}, але я його отримав запізно. Не заходь навздогін.")
+                continue
+            s, e, sp = r["s"], r["e"], r["st"]
+            q = st["s"][sym] = dict(s=s, e=e, st=sp, t=t1)
+            tx = (f"{NAME['big']} · <b>{M[sym][0]}</b> · 📝 без грошей\n<b>{side_ua(s)} ЗАРАЗ, за ринком</b>\n\n"
+                  f"▶️ Вхід ≈ <b>{f(sym, e)}</b> (зараз {f(sym, float(x['close'].iloc[-1]))})\n"
+                  f"🛑 Стоп <b>{f(sym, sp)}</b> ({dist(sym, e, sp)}), не рухати\n🎯 Тейка немає\n⏰ Закрити о <b>{hm(at(BIG_END))}</b>, я нагадаю\n\n"
+                  f"Чому: з {hm(at(t0))} до {hm(at(t1))} пара пройшла {'вгору' if s > 0 else 'вниз'} {abs(r['mv']) * 100:.0f}% середнього денного ходу.\n"
+                  "👀 Глянь у брокера спред у цю хвилину, це головне, що перевіряємо.")
+            m5 = x.resample("5min").agg({"open": "first", "high": "max", "low": "min", "close": "last"}).dropna()
+            q["msg"] = signal((sym, m5, f"Великий день · {M[sym][0]} · M5", [(e, "#d1d4dc", "вхід"), (sp, "#ef5350", "стоп")]), tx)
+        if not q or q.get("done"):
+            continue
+        s, w = q["s"], x[(x.index >= at(q["t"])) & (x.index < at(BIG_END))]
+        hit = w[w["low"] <= q["st"]] if s > 0 else w[w["high"] >= q["st"]]
+        if len(hit):
+            q["done"], R = "stop", -1.0
+            head = f"🛑 <b>Стоп {f(sym, q['st'])} спрацював</b> о {hm(hit.index[0])} (−1R)."
+        elif mn >= BIG_END and len(w):
+            p = float(w["close"].iloc[-1])
+            q["done"], R = "time", s * (p - q["e"]) / abs(q["e"] - q["st"])
+            head = f"⏰ <b>Час закривати, за ринком</b>\nЦіна ≈ {f(sym, p)}, результат {R:+.2f}R."
+        else:
+            continue
+        st.setdefault("log", []).append(dict(d=d, sym=sym, t=q["t"], s=s, r=round(R, 3)))
+        L = [z["r"] for z in st["log"]]
+        bot.send_text(f"{NAME['big']} · <b>{M[sym][0]}</b> · 📝 без грошей\n{head}\n\n📒 Разом: угод {len(L)}, у плюсі {sum(v > 0 for v in L)}, "
+                      f"{sum(L):+.1f}R до спреду.", q.get("msg"))
+
+
 def digest(src, state, now):
     """Раз на робочий день о 9:00 Києва: що зараз відкрито."""
     k = now.tz_convert(KY)
@@ -572,6 +665,9 @@ def digest(src, state, now):
     d = k.strftime("%Y-%m-%d")
     t = (pd.Timestamp(d) + 585 * MIN).tz_localize(NY)
     L.append(f"{NAME['orb']}: " + ("сьогодні без торгівлі, біржа США закрита або день скорочений." if d in NYSE_OFF else f"план надішлю о {hm(t + MIN)}."))
+    if state.get("big", {}).get("hello"):
+        t = pd.Timestamp(d).tz_localize(NY)
+        L.append(f"{NAME['big']}: перевірю о {hm(t + 510 * MIN)} і {hm(t + 600 * MIN)}, без грошей.")
     bot.send_text("☀️ <b>Стратегії зараз</b>\n" + ("" if len(L) > 1 else "Відкритих угод і ліміток немає.\n") + "\n".join(L))
 
 
@@ -606,6 +702,8 @@ def check():
             r = octo_bars(h, d)
             q = r[r["sig"] != 0].tail(2)
             print("CHK octo", sym, len(h), h.index[-1], len(d), d.index[-1], [(str(t)[:16], int(v)) for t, v in q["sig"].items()])
+        if sym in BIG_SYMS:
+            print("CHK big", sym, "ATR", big_atr(src.get(sym, "1HOUR"), pd.Timestamp(now.tz_convert(NY).date())))
         if sym in ORB_SYMS:
             x = src.get(sym, "30MIN", 6)
             k = x.index.tz_convert(NY)
@@ -634,6 +732,7 @@ def main():
             for name, fn in (("orb", lambda: orb_cycle(src, cfg, state.setdefault("orb", {}), now)),
                              ("fvg", lambda: fvg_cycle(src, cfg, state.setdefault("fvg", {}), now)),
                              ("octo", lambda: octo_cycle(src, cfg, state.setdefault("octo", {}), now)),
+                             ("big", lambda: big_cycle(src, cfg, state.setdefault("big", {}), now)),
                              ("digest", lambda: digest(src, state, now))):
                 try:
                     fn()

@@ -1,6 +1,6 @@
 name: strategies
 
-# Сигнали ORB, «Хибний пробій + FVG» і Octopus H4 у Telegram (strat.py). Угод не відкриває, інших ботів не чіпає.
+# Сигнали ORB, «Хибний пробій + FVG», Octopus H4 і «Великий день» у Telegram (strat.py). Угод не відкриває, інших ботів не чіпає.
 # Зупинити: "active": false у strategies.json.
 on:
   workflow_dispatch:
