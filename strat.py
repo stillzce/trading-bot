@@ -301,10 +301,10 @@ def picture(sym, df, title, lines, box=None):
         ax.axhspan(box[0], box[1], color="#5b8def", alpha=.16)
     lo, hi = min([df["low"].min()] + [p for p, _, _ in lines]), max([df["high"].max()] + [p for p, _, _ in lines])
     ax.set_ylim(lo - (hi - lo) * .06, hi + (hi - lo) * .06)
-    ax.set_xlim(-1, len(df) + 14)
+    ax.set_xlim(-1, len(df) + 17)
     for p, c, name in lines:
         ax.axhline(p, color=c, lw=1.3, ls="--")
-        ax.text(len(df) + .5, p, f"{name}\n{f(sym, p)}", color=c, va="center", fontsize=9, fontweight="bold",
+        ax.text(len(df) + .5, p, f"{name} {f(sym, p)}", color=c, va="center", fontsize=9, fontweight="bold",
                 bbox=dict(fc="#131722", ec="none", pad=1))
     step = max(1, len(df) // 7)
     loc = df.index.tz_convert(KY) if df.index.tz is not None else df.index
