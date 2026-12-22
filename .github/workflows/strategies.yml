@@ -1,0 +1,61 @@
+name: strategies
+
+# Сигнали ORB, «Хибний пробій + FVG» і Octopus H4 у Telegram (strat.py). Угод не відкриває, інших ботів не чіпає.
+# Зупинити: "active": false у strategies.json.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "порожньо = робота, check = перевірка даних без повідомлень"
+        default: ""
+  schedule:
+    - cron: "41 * * * *"   # страховка, якщо ланцюжок запусків обірвався
+
+concurrency:
+  group: strategies
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - id: a
+        run: echo "active=$(jq -r .active strategies.json)" >> "$GITHUB_OUTPUT"
+      - if: steps.a.outputs.active == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - if: steps.a.outputs.active == 'true'
+        run: pip install -r requirements.txt
+      - if: steps.a.outputs.active == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: state
+          key: strategies-${{ github.run_id }}
+          restore-keys: strategies-
+      - if: steps.a.outputs.active == 'true'
+        env:
+          TG_TOKEN: ${{ secrets.TG_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID || '280593865' }}
+          STATE_FILE: state/strategies.json
+          MODE: ${{ inputs.mode }}
+        run: |
+          mkdir -p state
+          python -u strat.py $MODE
+      - if: always() && steps.a.outputs.active == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: state
+          key: strategies-${{ github.run_id }}
+      - name: Наступний запуск
+        if: success() && steps.a.outputs.active == 'true' && inputs.mode == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run strategies.yml --repo "${{ github.repository }}"
