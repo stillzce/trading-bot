@@ -347,16 +347,17 @@ def orb_cycle(src, cfg, st, now):
         st["end"] = True
         return
     at = lambda m: (pd.Timestamp(d) + m * MIN).tz_localize(NY).tz_convert(UTC)
-    if "quiet" not in st:
-        st["quiet"] = {}
+    if len(st.setdefault("quiet", {})) < len(ORB_SYMS):
         for sym in ORB_SYMS:
-            x = src.get(sym, "30MIN", 3)
+            x = src.get(sym, "30MIN", 6)
             loc = x.index.tz_convert(NY)
             k = loc.hour * 60 + loc.minute
             x = x[(k >= 570) & (k < 960)]
             g = x.groupby(x.index.tz_convert(NY).strftime("%Y-%m-%d"))
             r = (g["high"].max() - g["low"].min())[g.size() >= 10]
             r = r[r.index < d]
+            if len(r) < 95 or (pd.Timestamp(d) - pd.Timestamp(r.index[-1])).days > 5:
+                raise RuntimeError(f"ORB {sym}: замало історії ({len(r)} сесій, остання {r.index[-1]})")
             ok, p = orb_quiet(r.to_numpy())
             st["quiet"][sym] = ok
             print("orb фільтр", sym, r.index[-1], len(r), round(p, 2), ok, flush=True)
@@ -606,8 +607,9 @@ def check():
             q = r[r["sig"] != 0].tail(2)
             print("CHK octo", sym, len(h), h.index[-1], len(d), d.index[-1], [(str(t)[:16], int(v)) for t, v in q["sig"].items()])
         if sym in ORB_SYMS:
-            x = src.get(sym, "30MIN", 3)
-            print("CHK orb", sym, len(x), x.index[0], x.index[-1])
+            x = src.get(sym, "30MIN", 6)
+            k = x.index.tz_convert(NY)
+            print("CHK orb", sym, len(x), x.index[0], x.index[-1], "сесій", len(set(k[(k.hour * 60 + k.minute >= 570) & (k.hour < 16)].date)))
 
 
 def main():
