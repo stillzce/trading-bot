@@ -1,6 +1,6 @@
 name: mstr0data
 
-# Дослідження FX: годинки 2004–2026 і старі M5 EUR/GBP -> гілка data-fxh1.
+# Дослідження FX: годинки 2004–2026 і старі M5 EUR/GBP -> гілка data-fxm1.
 # Працює лише в гілці research/mstr0-data, main і бота не чіпає.
 on:
   push:
@@ -18,7 +18,7 @@ jobs:
       fail-fast: false
       max-parallel: 6
       matrix:
-        sym: ["h1 AUDCAD,AUDNZD,NZDCAD,EURGBP,EURCHF,USDCAD,USDCHF", "h1 EURUSD,GBPUSD,AUDUSD,NZDUSD,USDJPY,EURJPY,GBPJPY", "h1 AUDCHF,CADCHF,EURCAD,EURAUD,GBPCHF,GBPAUD,EURNZD", "h1 USDNOK,USDSEK,EURNOK,EURSEK,AUDJPY,CADJPY,GBPCAD", "m5 EURUSD 2004-01-01 2008-01-10", "m5 GBPUSD 2004-01-01 2015-01-10"]
+        sym: ["m1 EURUSD 2026-01-01 2026-12-22", "m1 GBPUSD 2026-01-01 2026-12-22", "m1 XAUUSD 2026-01-01 2026-12-22"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -27,7 +27,7 @@ jobs:
           cache: pip
       - run: pip install -r requirements.txt
       - run: python h1dump.py ${{ matrix.sym }}
-      - name: Записати в гілку data-fxh1
+      - name: Записати в гілку data-fxm1
         run: |
           mkdir -p /tmp/d && cp out/*.npz /tmp/d/
           rm -rf /tmp/r && git init -q /tmp/r && cd /tmp/r
@@ -35,9 +35,9 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}"
           for i in 1 2 3 4 5 6 7 8; do
-            if git fetch -q --depth 1 origin data-fxh1; then git checkout -q -B data-fxh1 FETCH_HEAD; else git checkout -q --orphan data-fxh1 || true; fi
+            if git fetch -q --depth 1 origin data-fxm1; then git checkout -q -B data-fxm1 FETCH_HEAD; else git checkout -q --orphan data-fxm1 || true; fi
             cp /tmp/d/*.npz . && git add *.npz && git commit -q -m "fx ${{ matrix.sym }}"
-            git push -q origin data-fxh1 && exit 0
+            git push -q origin data-fxm1 && exit 0
             sleep $((RANDOM % 15 + 5))
           done
           exit 1

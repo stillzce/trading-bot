@@ -17,7 +17,7 @@ def get(u):
         time.sleep(w); w = min(w * 2, 60)
     print("MISS", u, flush=True); return None
 def frame(sym, items):
-    p = 1e-3 if "JPY" in sym else 1e-5; P = []
+    p = 1e-3 if "JPY" in sym or "XAU" in sym or "IDX" in sym else 1e-5; P = []
     with ThreadPoolExecutor(4) as ex:
         for (d, _), a in zip(items, ex.map(lambda x: get(x[1]), items)):
             if a is None: continue
@@ -33,6 +33,9 @@ if sys.argv[1] == "h1":
         x = frame(s, [(d, f"{B}/{s}/{d.year}/{d.month - 1:02d}/BID_candles_hour_1.bi5") for d in pd.date_range("2004-01-01", "2026-12-01", freq="MS")])
         if x is None: print("NO DATA", s, flush=True)
         else: save(s + "_h1", x)
+elif sys.argv[1] == "m1":
+    s, a, b = sys.argv[2:5]
+    save(f"{s}_m1", frame(s, [(d, f"{B}/{s}/{d.year}/{d.month - 1:02d}/{d.day:02d}/BID_candles_min_1.bi5") for d in pd.date_range(a, b, freq="D") if d.weekday() != 5]))
 else:
     s, a, b = sys.argv[2:5]
     x = frame(s, [(d, f"{B}/{s}/{d.year}/{d.month - 1:02d}/{d.day:02d}/BID_candles_min_1.bi5") for d in pd.date_range(a, b, freq="D") if d.weekday() != 5])
