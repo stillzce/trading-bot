@@ -2878,6 +2878,9 @@ def main():
     elif mode == "pine6":
         import pine6
         pine6.run(arg)
+    elif mode == "pine7":
+        import pine7
+        pine7.run(arg)
     elif mode == "okxlist":
         import okxlist
         okxlist.run(arg)
