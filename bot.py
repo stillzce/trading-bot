@@ -2440,6 +2440,9 @@ def _diag_one(src, sym, tf, win=""):
 
 
 def main():
+    if 'probe' in sys.argv:
+        import probe
+        return
     mode = sys.argv[1] if len(sys.argv) > 1 else "loop"
     mode, _, arg = mode.partition(":")
     if "@" in arg:  # напр. ibs:USATECHIDXUSD@2012-01-01 — довша історія для досліджень
