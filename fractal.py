@@ -9,10 +9,10 @@ import numpy as np
 import pandas as pd
 
 AG = dict(o="first", h="max", l="min", c="last")
-ENTRY = [3, 5, 15, 30, 60, 120, 240]                       # на яких ТФ даємо вхід
+ENTRY = [*range(1, 11), 12, 15, 20, 30, 45, 60, 120, 240]   # на яких ТФ даємо вхід (з 24.12 і M1–M2: Богдан їх бачить)
 CHECK = [*range(1, 31), 35, 40, 45, 50, 55, 60, 120, 180, 240, 360]   # дно і FVG шукаємо на кожній хвилині до M30, далі кожні 5
 STD = {1, 3, 5, 15, 30, 60, 120, 240}                     # звичні ТФ: вони відкидають; решта лише попереджає
-LTF = {1: 1, 3: 1, 5: 1, 15: 3, 30: 5, 60: 5, 120: 15, 240: 15}   # на чому супроводжуємо вихід
+LTF = {m: 1 if m <= 10 else 3 if m <= 20 else 5 if m <= 60 else 15 for m in ENTRY}   # на чому супроводжуємо вихід
 WB, OWN, LB, AGE, MERGE, BACK, Z = 5, 10, 20, 12, 3, 15, 60
 
 
@@ -142,6 +142,8 @@ def signals(B, entry, since=None):
                         else:
                             blx = q
                             wait.append(q)
+                if not set(seen) & STD and base in wait:
+                    blk = base                                   # дно лише на незвичному ТФ: спершу закріп на ньому самому (№10, 23.12)
                 out.append((f, now, sd, sd * e, sd * SL, base, blk, blx, near, sd * nbot, ntf, sd * t, lt[k], tuple(seen), tuple(wait), swept(b, sd, i, k),
                             (e - t) / max((b.h.values - b.l.values)[max(i - 13, 0):i + 1].mean(), 1e-12)))
     r = pd.DataFrame(out, columns="f now sd e sl base blk blx near zone ztf lvl lowt seen wait sweep depth".split())
@@ -432,6 +434,8 @@ def text(t, r, B, bot, sym):
     s.append(f"Вхід на {name(t['f'])}, а вихід бот веде по {name(LTF[t['f']])}")
     if not set(t["seen"]) & STD:
         s.append(f"🧪 {'Дно' if lg else 'Вершину'} видно лише на {ranges(t['seen'])}. На звичних ТФ {'його' if lg else 'її'} немає")
+    if t["cs"] >= .25:
+        s.append(f"💸 Спред тут з'їсть близько {t['cs']:.1f}R")
     if t["depth"] < .1:
         s.append("🤏 Закріп слабкий: закрились ледь за FVG")
     if t["wait"]:
@@ -454,20 +458,22 @@ def cycle(bot, cache, S, send=True, real=None):
             if min(B, default=99) > mt:
                 continue
             nowx = B[min(B)].index[-1] + pd.Timedelta(minutes=min(B))
-            r = signals(B, sorted({m for m in [1, *ENTRY] if m in B}))
+            r = signals(B, sorted({m for m in ENTRY if m in B}))
             for t in S["trades"]:
                 if t["sym"] == sym and t.get("r3") is None:
                     step3(t, B)
                 if t["sym"] != sym or t.get("R") is not None:
                     continue
                 for kind, v, why, ts in step(t, r, B):
-                    quiet = t.get("dec") == "n"
+                    quiet = t.get("dec") == "n" or (t["f"] < 3 and t.get("dec") != "y")
                     if kind == "zone" and not quiet:
                         what = f"дійшли до FVG {name(t['ztf'])}" if why == "зона" else "є 1R"
                         t.setdefault("mids", []).append(bot.send_text(
                             f"#{t['id']} {sym}: {what} ({v:+.1f}R). Тепер ведемо по {name(LTF[t['f']])}: вихід на сетапі проти нас", t["mid"]))
                     if kind == "exit":
                         t["R"], t["why"] = round(float(v), 2), why
+                        if t["f"] < 3 and t.get("dec") != "y":
+                            continue                           # M1–M2 без відповіді «Беру» — рахуємо мовчки
                         t.setdefault("mids", []).append(bot.send_text(
                             f"{'🏁' if v > 0 else '✖️'} #{t['id']} {sym}: {why}, <b>{v:+.1f}R</b> (максимум був {t['mfe']:+.1f}R)", t["mid"]))
             age = pd.Timedelta(minutes=4)
@@ -481,10 +487,11 @@ def cycle(bot, cache, S, send=True, real=None):
                 S["sent"].append(key)
                 R = abs(x.e - x.sl)
                 cs = COST.get(sym, 1e-4) * x.e / R
-                if cs > .5:                                    # спред з'їдає пів стопа — торгувати нема чого
+                if cs > 1:                                     # спред більший за стоп — торгувати нема чого
                     continue
-                if any(t["sym"] == sym and t["sd"] == x.sd and t.get("R") is None and abs(t["sl"] - x.sl) < .15 * R for t in S["trades"]):
-                    continue                                   # те саме дно, сигнал уже був
+                if any(t["sym"] == sym and t["sd"] == x.sd and t.get("R") is None and abs(t["sl"] - x.sl) < .15 * R
+                       and x.f < 3 * t["f"] for t in S["trades"]):
+                    continue                                   # те саме дно вже було; повтор лише з ТФ, утричі старшого
                 o = alive(r, B, x.now, -x.sd)
                 S["n"] = S.get("n", 0) + 1
                 t = dict(id=S["n"], sym=sym, f=int(x.f), sd=int(x.sd), e=float(x.e), sl=float(x.sl), base=int(x.base), blx=int(x.blx), seen=[int(q) for q in x.seen], wait=[int(q) for q in x.wait],
@@ -515,7 +522,8 @@ def post(bot, t, x, B, cap):
     Z_ = [(tf[q], a, b) for q, a, b in zones(B, t["sd"], t["e"], x.now, t["f"])]
     png = bot.mtf_chart(d, tf[t["f"]], "LONG" if t["sd"] > 0 else "SHORT", t["sl"], t["e"], t["sl"], None, Z_,
                         f"#{t['id']} {t['sym']} {name(t['f'])}", bars=80)
-    return bot._mid(bot.tg("sendPhoto", {"caption": cap[:1024], "parse_mode": "HTML", "reply_markup": keyboard(t)},
+    return bot._mid(bot.tg("sendPhoto", {"caption": cap[:1024], "parse_mode": "HTML", "reply_markup": keyboard(t),
+                                          "disable_notification": t["f"] < 3},
                            files={"photo": ("chart.png", png)}))
 
 
@@ -633,9 +641,9 @@ def check(bot, src):
             mt = src.min_tf(sym) if hasattr(src, "min_tf") else 1
             B = frames(cache, sym, mt)
             t0 = time.time()
-            r = signals(B, sorted({m for m in [1, *ENTRY] if m in B}))
+            r = signals(B, sorted({m for m in ENTRY if m in B}))
             now = B[min(B)].index[-1]
-            q = r[(r.f >= 3) & (r.now > now - pd.Timedelta(hours=24))]
+            q = r[~r.sweep.astype(bool) & (r.now > now - pd.Timedelta(hours=24))]
             print(f"FCHK {sym} ТФ {len(B)} ({min(B)}..{max(B)}) остання {now} рахував {time.time() - t0:.1f}с "
                   f"валідних {(q.blk == 0).sum()} невалідних {(q.blk > 0).sum()}")
             for x in q[q.blk == 0].itertuples():
@@ -658,6 +666,15 @@ def loop(bot, src, deadline):
                       "Далі веду угоду сам: біля FVG або після 1R переходжу на молодший ТФ і виходжу на сетапі проти.\n"
                       "Напиши <b>звіт</b>, щоб побачити рахунок. Реальних угод немає.")
         S["hello"] = 1
+        bot.save_state(st)
+    if S.get("hello") != 2:
+        bot.send_text("🔧 <b>Що змінилось з 24.12</b>\n"
+                      "• Точні ціни Dukascopy для всіх 9 активів: фейкових сигналів має стати набагато менше.\n"
+                      "• Входи на кожній хвилині M1–M10 і вище. M1–M2 приходять без звуку, бо їх багато.\n"
+                      "• Свіп замість закріпу більше не сигнал.\n"
+                      "• Якщо дно лише на незвичному ТФ, чекаю закріпу саме на ньому.\n"
+                      "Реальних угод немає.")
+        S["hello"] = 2
         bot.save_state(st)
     print(f"fractal до {deadline:%H:%M}: {', '.join(bot.SYMBOLS)}", flush=True)
     while datetime.now(bot.LOCAL_TZ) < deadline:
