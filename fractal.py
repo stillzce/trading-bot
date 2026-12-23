@@ -511,12 +511,74 @@ def post(bot, t, x, B, cap):
                            files={"photo": ("chart.png", png)}))
 
 
+class DukaSource:
+    """Dukascopy, bid, майже наживо. Yahoo не годиться: хвилинки EUR/GBP/AUD/NZD там плоскі, крок євро 1,1 п. (23.12)."""
+
+    note = "Dukascopy"
+    INS = {"EURUSD": "EUR/USD", "GBPUSD": "GBP/USD", "AUDUSD": "AUD/USD", "NZDUSD": "NZD/USD", "USDCAD": "USD/CAD", "XAUUSD": "XAU/USD",
+           "US500": "USA500.IDX/USD", "NAS100": "USATECH.IDX/USD", "GER40": "DEU.IDX/EUR"}
+    STEP = {"1m": ("1MIN", 1), "5m": ("5MIN", 5), "15m": ("15MIN", 15), "30m": ("30MIN", 30), "1H": ("1HOUR", 60)}
+
+    def __init__(self):
+        import requests
+        self.s = requests.Session()
+        self.s.headers.update({"User-Agent": "Mozilla/5.0", "Referer": "https://freeserv.dukascopy.com/2.0/?path=chart/index"})
+
+    def min_tf(self, sym):
+        return 1
+
+    def label(self, sym):
+        return "Dukascopy"
+
+    def bars(self, sym, resolution, frm, to=None):
+        import json
+        import time
+        iv, m = self.STEP[resolution]
+        a, end, rows = int(frm.timestamp() * 1000), int(time.time() * 1000) + 60000, {}
+        for _ in range(40):
+            n = min(max(int((end - a) / 60000 / m) + 5, 10), 1000)
+            r = self.s.get("https://freeserv.dukascopy.com/2.0/index.php", timeout=25, params={
+                "path": "chart/json3", "splits": "true", "stocks": "true", "time_direction": "P", "jsonp": "_c", "last_update": end,
+                "offer_side": "B", "interval": iv, "instrument": self.INS[sym], "limit": n})
+            r.raise_for_status()
+            j = json.loads(r.text[r.text.index("["):r.text.rindex("]") + 1])
+            new = {x[0]: x[1:5] for x in j if x[0] not in rows}
+            if not new:
+                break
+            rows.update(new)
+            end = min(new)
+            if end <= a:
+                break
+            time.sleep(.1)
+        d = pd.DataFrame.from_dict(rows, orient="index", columns=["open", "high", "low", "close"], dtype=float)
+        d.index = pd.to_datetime(d.index.astype("int64"), unit="ms", utc=True)
+        d = d.sort_index()
+        d["volume"] = 0.0
+        return d[d.index >= frm]
+
+
+def best_source(bot, src):
+    """Dukascopy, якщо відповідає і дані свіжі; інакше те, що було."""
+    try:
+        d = DukaSource()
+        q = d.bars("EURUSD", "1m", pd.Timestamp.now(tz="UTC") - pd.Timedelta(hours=6))
+        if len(q) >= 60 and (q.high > q.low).mean() > .5:
+            print("→ дані з Dukascopy", flush=True)
+            return d
+        print(f"Dukascopy: мало даних ({len(q)})", flush=True)
+    except Exception as e:
+        print(f"Dukascopy недоступний: {type(e).__name__}", flush=True)
+    return src
+
+
 def make_cache(bot, src):
     class Cache(bot.BarCache):                             # хвилинок тримаємо більше: з них складаємо всі ТФ до M29
         def get(self, sym, tf):
-            if tf != "1m":
-                return super().get(sym, tf)
             now, old = pd.Timestamp.now(tz="UTC"), self.data.get((sym, tf))
+            if tf != "1m":                                 # старші ТФ докачуємо, лише коли закрилась нова свічка
+                if old is not None and len(old) > 50 and now < old.index[-1] + pd.Timedelta(minutes=bot.TF_MIN[tf]):
+                    return bot.closed_only(old.iloc[:-1], tf) if len(old) else old
+                return super().get(sym, tf)
             if old is None or len(old) < 50:
                 df = self.src.bars(sym, tf, now - pd.Timedelta(days=bot.FIRST_FETCH_DAYS[tf]))
             else:
@@ -528,6 +590,7 @@ def make_cache(bot, src):
 
 
 def prepare(bot, src):
+    src = best_source(bot, src)
     for m in CHECK:
         if m not in bot.TF_MIN.values():
             bot.TF_MIN[f"{m}m"] = m
