@@ -284,13 +284,22 @@ def stat_line(ttl, q, k="R"):
     return f"{ttl}: {len(q)}, разом {sum(net):+.1f}R, у середньому {sum(net) / len(net):+.2f}R, у стоп {sum(t[k] <= -1 for t in q)}"
 
 
+def peak_line(ttl, q):
+    """Найкраще, що угода давала до стопа чи виходу. Це стеля, а не заробіток."""
+    if not q:
+        return f"{ttl}: 0"
+    p = [t["mfe"] for t in q]
+    return f"{ttl}: у середньому {sum(p) / len(p):.1f}R, до 0,5R дійшли {sum(v >= .5 for v in p)} з {len(p)}, до 1R {sum(v >= 1 for v in p)}"
+
+
 def report(S):
     done = [t for t in S["trades"] if t.get("R") is not None]
     fair = [t for t in done if t.get("dec") and t.get("fair")]
     y, n = [t for t in fair if t["dec"] == "y"], [t for t in fair if t["dec"] == "n"]
     s = ["📊 <b>Фрактал: твоє око</b> (після спреду)", stat_line("✅ Беру", y), stat_line("❌ Ні", n),
          stat_line("Без відповіді", [t for t in done if not t.get("dec")]),
-         f"Відповідей вчасно: {len(fair)} зі 100"]
+         f"Відповідей вчасно: {len(fair)} зі 100",
+         "", "<b>Піковий R</b>", peak_line("✅ Беру", y), peak_line("❌ Ні", n), peak_line("Усі", done), ""]
     only = [t for t in done if t.get("seen") and not set(t["seen"]) & STD]
     s.append(stat_line("🧪 Дно лише на незвичних ТФ", only))
     ex = [t for t in done if t.get("blx")]
