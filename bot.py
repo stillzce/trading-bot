@@ -60,14 +60,14 @@ ALLOW_ADD = env("ALLOW_ADD", "1" if OKX_DEMO else "0") == "1"
 CTX_ENTRY = env("CTX_ENTRY", "fvg" if OKX_DEMO else "wt")
 # Модель сигналів: "mtf" — мультитаймфреймова (дно на будь-якому ТФ → закріп за FVG від ТФ тригера вгору →
 # вихід на реверсі з базою ≥ бази входу); "classic" — по одному ТФ, як раніше
-MODEL = env("MODEL", "v2" if OKX_DEMO else "wtst")  # FX-бот з 14.12: wtst (WaveTrend-зона + розворот Supertrend)
+MODEL = env("MODEL", "v2" if OKX_DEMO else "fractal")  # FX-бот з 23.12: fractal (fractal.py); до того wtst
 MTF_MIN_BASE = env("MTF_MIN_BASE", "3m")   # дно має підтвердитись щонайменше на цьому ТФ
 MTF_RELAX_TF = env("MTF_RELAX_TF", "15m")  # …або закріп за FVG щонайменше цього ТФ (тоді досить дна на M1)
 MTF_FRESH = env("MTF_FRESH", "1") == "1"   # новий екстремум — новий сетап (для входів)
 MTF_EXIT_ENG = {}  # sym -> рушій для реверсних виходів (правила як були: екстремум за сетап, дно ≥ M3)
 MAX_SAME = int(env("MAX_SAME", "3"))
 SYMBOLS = split(env("OKX_SYMBOLS", "BTCUSDT,ETHUSDT,SOLUSDT") if OKX_DEMO else
-                env("WTST_SYMBOLS", "EURUSD,GBPUSD,XAUUSD,US500,NAS100,AUDUSD,NZDUSD,GER40,USDCAD") if MODEL == "wtst" else
+                env("WTST_SYMBOLS", "EURUSD,GBPUSD,XAUUSD,US500,NAS100,AUDUSD,NZDUSD,GER40,USDCAD") if MODEL in ("wtst", "fractal") else
                 env("SYMBOLS", "US500,NAS100,GER40,EURUSD,GBPUSD,AUDUSD,NZDUSD,XAUUSD"))
 # wtst (запит Богдана 14.12): WT (його налаштування 14/28) зайшов у зону ±60 → на тому ж ТФ Supertrend розвернувся
 # у бік виходу із зони → сигнал. Один сигнал на один захід у зону. Стоп — за екстремумом від заходу в зону.
@@ -2237,6 +2237,9 @@ def run_loop_wtst(src):
             print("Наступний запуск підхопить очікування.")
             return
     deadline = min(datetime.now(LOCAL_TZ) + timedelta(minutes=RUN_MINUTES), end)
+    if MODEL == "fractal":
+        import fractal
+        return fractal.loop(sys.modules[__name__], src, deadline)
     cache = BarCache(src)
     state = load_state()
     if state.get("wtst_hello") != 2:
@@ -2264,7 +2267,7 @@ def run_loop_wtst(src):
 
 
 def run_loop(src):
-    if MODEL == "wtst" and not ALWAYS_ON:
+    if MODEL in ("wtst", "fractal") and not ALWAYS_ON:
         return run_loop_wtst(src)
     if ALWAYS_ON:
         return run_loop_always(src)
@@ -2449,6 +2452,9 @@ def main():
         send_text("✅ Бот на зв'язку")
         return
     src = make_source()
+    if mode == "fractalcheck":
+        import fractal
+        return fractal.check(sys.modules[__name__], src)
     if mode == "wtstcheck":
         return wtst_check(src, arg)
     if OKX_DEMO and mode in ("loop", "once", "okx", "okxreset", "okxreport"):
