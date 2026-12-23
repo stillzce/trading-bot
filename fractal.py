@@ -638,7 +638,7 @@ def check(bot, src):
     for sym in bot.SYMBOLS:
         try:
             import time
-            mt = src.min_tf(sym) if hasattr(src, "min_tf") else 1
+            mt = cache.src.min_tf(sym) if hasattr(cache.src, "min_tf") else 1
             B = frames(cache, sym, mt)
             t0 = time.time()
             r = signals(B, sorted({m for m in ENTRY if m in B}))
