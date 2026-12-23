@@ -521,7 +521,7 @@ class DukaSource:
 
     def __init__(self):
         import requests
-        self.s = requests.Session()
+        self.s, self.last = requests.Session(), 0.0
         self.s.headers.update({"User-Agent": "Mozilla/5.0", "Referer": "https://freeserv.dukascopy.com/2.0/?path=chart/index"})
 
     def min_tf(self, sym):
@@ -530,6 +530,20 @@ class DukaSource:
     def label(self, sym):
         return "Dukascopy"
 
+    def ask(self, params):
+        """Не частіше ніж раз на секунду; якщо джерело просить зачекати (429) — чекаємо."""
+        import time
+        for wait in (20, 45, 90, 0):
+            time.sleep(max(self.last + 1.0 - time.time(), 0))
+            r = self.s.get("https://freeserv.dukascopy.com/2.0/index.php", timeout=25, params=params)
+            self.last = time.time()
+            if r.status_code != 429 or not wait:
+                break
+            print(f"Dukascopy просить зачекати {wait} с", flush=True)
+            time.sleep(wait)
+        r.raise_for_status()
+        return r
+
     def bars(self, sym, resolution, frm, to=None):
         import json
         import time
@@ -537,10 +551,9 @@ class DukaSource:
         a, end, rows = int(frm.timestamp() * 1000), int(time.time() * 1000) + 60000, {}
         for _ in range(40):
             n = min(max(int((end - a) / 60000 / m) + 5, 10), 1000)
-            r = self.s.get("https://freeserv.dukascopy.com/2.0/index.php", timeout=25, params={
+            r = self.ask({
                 "path": "chart/json3", "splits": "true", "stocks": "true", "time_direction": "P", "jsonp": "_c", "last_update": end,
                 "offer_side": "B", "interval": iv, "instrument": self.INS[sym], "limit": n})
-            r.raise_for_status()
             j = json.loads(r.text[r.text.index("["):r.text.rindex("]") + 1])
             new = {x[0]: x[1:5] for x in j if x[0] not in rows}
             if not new:
@@ -549,7 +562,6 @@ class DukaSource:
             end = min(new)
             if end <= a:
                 break
-            time.sleep(.1)
         d = pd.DataFrame.from_dict(rows, orient="index", columns=["open", "high", "low", "close"], dtype=float)
         d.index = pd.to_datetime(d.index.astype("int64"), unit="ms", utc=True)
         d = d.sort_index()
