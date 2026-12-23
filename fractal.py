@@ -2,7 +2,7 @@
 
 База  = найстарший ТФ, де це саме дно/вершина (WT у зоні). FVG беремо з бази; немає на базі — з ТФ нижче.
 FVG поспіль = одна зона. Незакрита FVG у цій нозі на ТФ від входу до бази → невалідно, чекаємо.
-Перевірка йде і на екзотичних ТФ (M2, M4, M6, M7, M10, M20, M45, H3, H6), яких немає в безкоштовному TradingView:
+Перевірка йде на кожній хвилині M1–M30, далі кожні 5 хв до H1, і H2–H6. Те, чого немає серед звичних ТФ (STD):
 вони не ховають сигнал, а лише попереджають (blx).
 """
 import numpy as np
@@ -10,7 +10,7 @@ import pandas as pd
 
 AG = dict(o="first", h="max", l="min", c="last")
 ENTRY = [3, 5, 15, 30, 60, 120, 240]                       # на яких ТФ даємо вхід
-CHECK = [1, 2, 3, 4, 5, 6, 7, 10, 15, 20, 30, 45, 60, 120, 180, 240, 360]   # де шукаємо дно і FVG
+CHECK = [*range(1, 31), 35, 40, 45, 50, 55, 60, 120, 180, 240, 360]   # дно і FVG шукаємо на кожній хвилині до M30, далі кожні 5
 STD = {1, 3, 5, 15, 30, 60, 120, 240}                     # звичні ТФ: вони відкидають; решта лише попереджає
 LTF = {1: 1, 3: 1, 5: 1, 15: 3, 30: 5, 60: 5, 120: 15, 240: 15}   # на чому супроводжуємо вихід
 WB, OWN, LB, AGE, MERGE, BACK, Z = 5, 10, 20, 12, 3, 15, 60
@@ -110,11 +110,13 @@ def signals(B, entry, since=None):
                 R = e - SL
                 base, blk, blx, near, nbot, ntf = (f if zo[f, sd][i] else 0), 0, 0, np.inf, np.nan, 0
                 bstd = base
+                seen, wait = ([f] if base else []), []       # де видно дно; де воно ще не підтверджене закриттям FVG
                 op = {}
                 for q in hi:
                     x = KX[q][i]
                     if x > WB and zone[q, sd][x] and (ml[q, sd][x] <= SL + .15 * R or lt[k] >= E[q][x]):
                         base = q
+                        seen.append(q)
                         bstd = q if q in STD else bstd
                     J, T, Bt, t0, t1 = F[q][sd]
                     x1 = np.searchsorted(t0, now, side="right")
@@ -133,21 +135,34 @@ def signals(B, entry, since=None):
                             blk = q
                         else:
                             blx = q
-                out.append((f, now, sd, sd * e, sd * SL, base, blk, blx, near, sd * nbot, ntf, sd * t, lt[k]))
-    r = pd.DataFrame(out, columns="f now sd e sl base blk blx near zone ztf lvl lowt".split())
+                            wait.append(q)
+                out.append((f, now, sd, sd * e, sd * SL, base, blk, blx, near, sd * nbot, ntf, sd * t, lt[k], tuple(seen), tuple(wait)))
+    r = pd.DataFrame(out, columns="f now sd e sl base blk blx near zone ztf lvl lowt seen wait".split())
     return r.sort_values(["now", "f"]).reset_index(drop=True)
 
 
 # ============================================================================ живий бот (Telegram)
 
 NATIVE = {1: "1m", 5: "5m", 15: "15m", 30: "30m", 60: "1H"}
-FROM = {2: 1, 3: 1, 4: 1, 6: 1, 7: 1, 10: 5, 20: 5, 45: 15, 120: 60, 180: 60, 240: 60, 360: 60}
+FROM = {m: 5 if m % 5 == 0 else 1 for m in CHECK if m < 60 and m not in NATIVE}
+FROM.update({45: 15, 120: 60, 180: 60, 240: 60, 360: 60})
 COST = {"EURUSD": .8e-4, "XAUUSD": 2.5e-4}                 # спред туди-назад, частка ціни; решта — 1 б.п.
 TAIL = 700
 
 
 def name(m):
     return f"M{m}" if m < 60 else f"H{m // 60}"
+
+
+def ranges(q):
+    """(6, 7, 8, 12) → «M6–M8, M12»"""
+    out, q = [], sorted(q)
+    for m in q:
+        if out and m - out[-1][1] == 1 and m < 60:
+            out[-1][1] = m
+        else:
+            out.append([m, m])
+    return ", ".join(name(a) if a == b else f"{name(a)}–{name(b)}" for a, b in out)
 
 
 def to_ny(ix):
@@ -269,6 +284,8 @@ def report(S):
     s = ["📊 <b>Фрактал: твоє око</b> (після спреду)", stat_line("✅ Беру", y), stat_line("❌ Ні", n),
          stat_line("Без відповіді", [t for t in done if not t.get("dec")]),
          f"Відповідей вчасно: {len(fair)} зі 100"]
+    only = [t for t in done if t.get("seen") and not set(t["seen"]) & STD]
+    s.append(stat_line("🧪 Дно лише на незвичних ТФ", only))
     ex = [t for t in done if t.get("blx")]
     s += [stat_line("🔎 Екзотичний ТФ був проти", ex), stat_line("Екзотичний ТФ не заважав", [t for t in done if not t.get("blx")])]
     both = [t for t in done if t.get("r3") is not None]
@@ -385,13 +402,14 @@ def text(t, r, B, bot, sym):
          f"{'Дно' if lg else 'Вершина'} на {name(t['base'])}, о {loc:%H:%M} закрились за FVG {name(t['f'])}",
          f"Вхід {bot.fmt(t['e'])} · стоп {bot.fmt(t['sl'])} · 1R = {bot.r_text(abs(t['e'] - t['sl']), t['e'])}"]
     if t["near"] < 5:
-        s.append(f"⚠️ Попереду FVG {name(t['ztf'])}: " + ("ціна вже в ній" if t["near"] <= 0.02 else f"{bot.fmt(t['zone'])}, це {t['near']:.1f}R")
-                 + f". Далі дивись {name(LTF[t['f']])}")
+        s.append(f"⚠️ Попереду FVG {name(t['ztf'])}: " + ("ціна вже в ній" if t["near"] <= 0.02 else f"{bot.fmt(t['zone'])}, це {t['near']:.1f}R"))
     else:
         s.append("Шлях чистий: FVG проти нас ближче 5R немає")
-    if t["blx"]:
-        s.append(f"🔎 На {name(t['blx'])} це дно ще не підтверджене: FVG там не закрита" if lg else
-                 f"🔎 На {name(t['blx'])} ця вершина ще не підтверджена: FVG там не закрита")
+    s.append(f"Вхід на {name(t['f'])}, а вихід бот веде по {name(LTF[t['f']])}")
+    if not set(t["seen"]) & STD:
+        s.append(f"🧪 {'Дно' if lg else 'Вершину'} видно лише на {ranges(t['seen'])}. На звичних ТФ {'його' if lg else 'її'} немає")
+    if t["wait"]:
+        s.append(f"🔎 Ще не закрили FVG на {ranges(t['wait'])}")
     if t["opp"]:
         s.append(f"👀 Проти нас ще живий {'шорт' if lg else 'лонг'} {name(t['opp'])}")
     lab = bot.cache_label(sym)
@@ -443,7 +461,7 @@ def cycle(bot, cache, S, send=True, real=None):
                     continue                                   # те саме дно, сигнал уже був
                 o = alive(r, B, x.now, -x.sd)
                 S["n"] = S.get("n", 0) + 1
-                t = dict(id=S["n"], sym=sym, f=int(x.f), sd=int(x.sd), e=float(x.e), sl=float(x.sl), base=int(x.base), blx=int(x.blx),
+                t = dict(id=S["n"], sym=sym, f=int(x.f), sd=int(x.sd), e=float(x.e), sl=float(x.sl), base=int(x.base), blx=int(x.blx), seen=[int(q) for q in x.seen], wait=[int(q) for q in x.wait],
                          near=float(min(x.near, 99)), zone=None if x.near > 98 else float(x.zone), ztf=int(x.ztf), t=str(x.now),
                          last=str(x.now), last3=str(x.now), r3=None, mfe=0.0, mae=0.0, zone_on=None, cs=round(float(cs), 3), opp=int(o.f) if o else 0, dec=None, R=None)
                 fresh.append(t)
@@ -475,13 +493,31 @@ def post(bot, t, x, B, cap):
                            files={"photo": ("chart.png", png)}))
 
 
+def make_cache(bot, src):
+    class Cache(bot.BarCache):                             # хвилинок тримаємо більше: з них складаємо всі ТФ до M29
+        def get(self, sym, tf):
+            if tf != "1m":
+                return super().get(sym, tf)
+            now, old = pd.Timestamp.now(tz="UTC"), self.data.get((sym, tf))
+            if old is None or len(old) < 50:
+                df = self.src.bars(sym, tf, now - pd.Timedelta(days=bot.FIRST_FETCH_DAYS[tf]))
+            else:
+                new = self.src.bars(sym, tf, old.index[-3])
+                df = pd.concat([old[old.index < new.index[0]], new]) if len(new) else old
+            self.data[(sym, tf)] = df = df.tail(9500)
+            return bot.closed_only(df, tf)
+    return Cache(src)
+
+
 def prepare(bot, src):
-    bot.TF_MIN.update({"4m": 4, "6m": 6, "7m": 7, "20m": 20})
-    bot.TF_LABEL.update({"4m": "M4", "6m": "M6", "7m": "M7", "20m": "M20"})
-    bot.FIRST_FETCH_DAYS.update({"1m": 4, "5m": 9, "15m": 20, "30m": 25, "1H": 180})
+    for m in CHECK:
+        if m not in bot.TF_MIN.values():
+            bot.TF_MIN[f"{m}m"] = m
+            bot.TF_LABEL[f"{m}m"] = name(m)
+    bot.FIRST_FETCH_DAYS.update({"1m": 6.3, "5m": 14, "15m": 20, "30m": 25, "1H": 180})
     bot.WT_N1, bot.WT_N2 = 14, 28
     bot.SRC_FOR_LABEL = src
-    return bot.BarCache(src)
+    return make_cache(bot, src)
 
 
 def check(bot, src):
