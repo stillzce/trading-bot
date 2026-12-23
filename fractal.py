@@ -1,7 +1,7 @@
 """«Фрактал» — стратегія Богдана (WaveTrend 14/28 ±60 + закриття за FVG, усі ТФ разом). Лише сигнали, без реальних угод.
 
 База  = найстарший ТФ, де це саме дно/вершина (WT у зоні). FVG беремо з бази; немає на базі — з ТФ нижче.
-FVG поспіль = одна зона. Незакрита FVG у цій нозі на ТФ від входу до бази → невалідно, чекаємо.
+FVG поспіль = одна зона. Свіп фрактала свічкою входу → це не закріп, сигналу немає. Незакрита FVG у цій нозі на ТФ від входу до бази → невалідно, чекаємо.
 Перевірка йде на кожній хвилині M1–M30, далі кожні 5 хв до H1, і H2–H6. Те, чого немає серед звичних ТФ (STD):
 вони не ховають сигнал, а лише попереджають (blx).
 """
@@ -57,6 +57,12 @@ def fvgs(b, m):
 def setup(B):
     E = {m: (b.index + pd.Timedelta(minutes=m)).values.astype("datetime64[ns]") for m, b in B.items()}
     return E, {m: fvgs(b, m) for m, b in B.items()}, {m: wt(b) for m, b in B.items()}
+
+
+def swept(b, sd, i, k):
+    """Свіп замість закріпу: свічка входу вийшла за фрактал у бік угоди, але закрилась назад."""
+    H, K = (b.h.values, b.c.values) if sd > 0 else (-b.l.values, -b.c.values)
+    return any(H[j] > H[j - 1] and H[j] >= H[j + 1] and H[i] > H[j] >= K[i] for j in range(max(k + 1, i - 15), i - 1))
 
 
 def signals(B, entry, since=None):
@@ -136,8 +142,9 @@ def signals(B, entry, since=None):
                         else:
                             blx = q
                             wait.append(q)
-                out.append((f, now, sd, sd * e, sd * SL, base, blk, blx, near, sd * nbot, ntf, sd * t, lt[k], tuple(seen), tuple(wait)))
-    r = pd.DataFrame(out, columns="f now sd e sl base blk blx near zone ztf lvl lowt seen wait".split())
+                out.append((f, now, sd, sd * e, sd * SL, base, blk, blx, near, sd * nbot, ntf, sd * t, lt[k], tuple(seen), tuple(wait), swept(b, sd, i, k),
+                            (e - t) / max((b.h.values - b.l.values)[max(i - 13, 0):i + 1].mean(), 1e-12)))
+    r = pd.DataFrame(out, columns="f now sd e sl base blk blx near zone ztf lvl lowt seen wait sweep depth".split())
     return r.sort_values(["now", "f"]).reset_index(drop=True)
 
 
@@ -408,6 +415,8 @@ def text(t, r, B, bot, sym):
     s.append(f"Вхід на {name(t['f'])}, а вихід бот веде по {name(LTF[t['f']])}")
     if not set(t["seen"]) & STD:
         s.append(f"🧪 {'Дно' if lg else 'Вершину'} видно лише на {ranges(t['seen'])}. На звичних ТФ {'його' if lg else 'її'} немає")
+    if t["depth"] < .1:
+        s.append("🤏 Закріп слабкий: закрились ледь за FVG")
     if t["wait"]:
         s.append(f"🔎 Ще не закрили FVG на {ranges(t['wait'])}")
     if t["opp"]:
@@ -446,7 +455,7 @@ def cycle(bot, cache, S, send=True, real=None):
                             f"{'🏁' if v > 0 else '✖️'} #{t['id']} {sym}: {why}, <b>{v:+.1f}R</b> (максимум був {t['mfe']:+.1f}R)", t["mid"]))
             age = pd.Timedelta(minutes=4)
             real_ = real if real is not None else pd.Timestamp.now(tz="UTC")
-            for x in r[(r.blk == 0) & r.f.isin(ENTRY)].sort_values("f", ascending=False).itertuples():
+            for x in r[(r.blk == 0) & ~r.sweep.astype(bool) & r.f.isin(ENTRY)].sort_values("f", ascending=False).itertuples():
                 if nowx - x.now > age or (real_ - to_utc(x.now)) > pd.Timedelta(minutes=8 if mt == 1 else 40):
                     continue
                 key = f"{sym}|{x.f}|{x.now}|{x.sd}|fr"
@@ -462,7 +471,7 @@ def cycle(bot, cache, S, send=True, real=None):
                 o = alive(r, B, x.now, -x.sd)
                 S["n"] = S.get("n", 0) + 1
                 t = dict(id=S["n"], sym=sym, f=int(x.f), sd=int(x.sd), e=float(x.e), sl=float(x.sl), base=int(x.base), blx=int(x.blx), seen=[int(q) for q in x.seen], wait=[int(q) for q in x.wait],
-                         near=float(min(x.near, 99)), zone=None if x.near > 98 else float(x.zone), ztf=int(x.ztf), t=str(x.now),
+                         near=float(min(x.near, 99)), zone=None if x.near > 98 else float(x.zone), ztf=int(x.ztf), t=str(x.now), depth=round(float(x.depth), 2),
                          last=str(x.now), last3=str(x.now), r3=None, mfe=0.0, mae=0.0, zone_on=None, cs=round(float(cs), 3), opp=int(o.f) if o else 0, dec=None, R=None)
                 fresh.append(t)
                 if send:

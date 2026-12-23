@@ -1,6 +1,14 @@
 """Драбина ТФ: для кожного кандидата — де є це дно (bot) і де FVG у нозі ще відкрита (op), на КОЖНІЙ хвилині M1..H1 і вище."""
 import sys;sys.path.insert(0,'/home/claude/wtf')
 import numpy as np,pandas as pd,fractal as X
+def zak(o,h,l,c,sd,i,k,t,R,atr):
+    '''якість закріпу; усе в напрямку угоди'''
+    H,Lo,K,O=(h,l,c,o) if sd>0 else(-l,-h,-c,-o);sw=0;sp=0
+    pv=[j for j in range(max(k+1,i-15),i-1) if H[j]>H[j-1] and H[j]>=H[j+1]]
+    for j in pv:
+        if H[i]>H[j] and K[i]<=H[j]: sw=1
+        if j<i-2 and H[i-1]>H[j] and K[i-1]<=H[j]: sp=1
+    rg=max(H[i]-Lo[i],1e-12);return ((K[i]-t)/atr,(K[i]-t)/R,i-k,sw,sp,(K[i]-O[i])/rg,(H[i]-K[i])/rg,len(pv),R/atr)
 ALL=list(range(1,61))+[75,90,120,150,180,240,360]
 def cand(B,entry):
     E,F,W=X.setup(B);MS=sorted(B);WB,OWN,LB,AGE,MERGE,BACK,Z=X.WB,X.OWN,X.LB,X.AGE,X.MERGE,X.BACK,X.Z
@@ -11,7 +19,7 @@ def cand(B,entry):
             s=pd.Series(sd*W[g]);zone[g,sd]=s.rolling(WB).min().values<=-Z;zo[g,sd]=s.rolling(OWN).min().values<=-Z;ml[g,sd]=pd.Series(low(g,sd)).rolling(WB).min().values
     out=[]
     for f in entry:
-        b=B[f];c=b.c.values;lt=b.index.values.astype('datetime64[ns]');hi=[g for g in MS if g>f];KX={g:np.searchsorted(E[g],E[f],side='right')-1 for g in hi}
+        b=B[f];c=b.c.values;AT=pd.Series(b.h.values-b.l.values).rolling(14).mean().values;OO,HH,LL=b.o.values,b.h.values,b.l.values;lt=b.index.values.astype('datetime64[ns]');hi=[g for g in MS if g>f];KX={g:np.searchsorted(E[g],E[f],side='right')-1 for g in hi}
         for sd in(1,-1):
             L,K=low(f,sd),sd*c;lm=pd.Series(L).rolling(LB).min().values;az=zo[f,sd].copy()
             for g in hi: k=KX[g];az|=np.where(k>=0,zone[g,sd][np.maximum(k,0)],False)
@@ -33,8 +41,8 @@ def cand(B,entry):
                     if w.any():
                         near=min(near,max((Bt[x0:x1][w].min()-e)/R,0))
                         if (J[x0:x1][w]>=x-BACK).any(): op|=1<<a
-                if bot: out.append((f,now,sd,sd*e,sd*SL,bot,op,near,n))
-    return pd.DataFrame(out,columns='f now sd e sl bot op near nf'.split()).sort_values(['now','f']).reset_index(drop=True)
+                if bot: out.append((f,now,sd,sd*e,sd*SL,bot,op,near,n)+zak(OO,HH,LL,c,sd,i,k,t,R,AT[i]))
+    return pd.DataFrame(out,columns='f now sd e sl bot op near nf mA mR age sw sp body wick npv RA'.split()).sort_values(['now','f']).reset_index(drop=True)
 def judge(r,tfs,use,gap=None,top=360):
     """use — які ТФ враховуємо; gap — скільки поспіль ТФ без дна дозволено в драбині (None = будь-які)."""
     base=np.zeros(len(r),int);blk=np.zeros(len(r),int)

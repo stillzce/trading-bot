@@ -28,4 +28,4 @@ def tab(r,t):
 if __name__=='__main__':
     o=pd.read_pickle('lad2.pkl').reset_index(drop=True);o=feats(o[(o.cs<.5)&o.f.isin([3,5,15,30,60])].reset_index(drop=True),ALL+[240] if 240 not in ALL else ALL);tab(o,'EUR GBP XAU 2026, M3+');tab(o[o.f>=15],'EUR GBP XAU 2026, M15+')
     with Pool(2) as p: r=pd.concat(p.map(go,list(COST)+list(N),chunksize=1),ignore_index=True)
-    r=feats(r,M5);r.to_pickle('conf.pkl');tab(r,'23 ринки, M15-H1, усі роки');tab(r[r.now>='2020'],'23 ринки з 2020')
+    r=feats(r,M5);r.to_pickle('zak.pkl');tab(r,'23 ринки, M15-H1, усі роки');tab(r[r.now>='2020'],'23 ринки з 2020')
