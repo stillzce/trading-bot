@@ -194,6 +194,14 @@ def frames(cache, sym, min_tf=1):
         d.index = to_ny(d.index)
         d = d[~d.index.duplicated(keep="last")]
         raw[m] = d[d.index.dayofweek < 5]
+    if 1 in raw:                                           # свіжі M5–H1 складаємо з хвилинок: джерело може віддати їх недописаними
+        one = raw[1]
+        end = one.index[-1] + pd.Timedelta(minutes=1)
+        for m in [k for k in raw if k > 1]:
+            r = res(one, m)
+            r = r[(r.index > one.index[0]) & (r.index + pd.Timedelta(minutes=m) <= end)]
+            if len(r):
+                raw[m] = pd.concat([raw[m][raw[m].index < r.index[0]], r])
     B = {m: d.tail(TAIL) for m, d in raw.items()}
     for m, s in FROM.items():
         if s in raw:
