@@ -214,6 +214,15 @@ def frames(cache, sym, min_tf=1):
     return {m: B[m] for m in sorted(B)}
 
 
+def days(cache, sym):
+    d = cache.get(sym, "1H")[["open", "high", "low", "close"]].set_axis(list("ohlc"), axis=1)
+    d.index = to_ny(d.index)
+    d = d[d.index.dayofweek < 5]
+    r = d.groupby(d.index.normalize()).agg(AG)
+    r.index.name = None
+    return r
+
+
 def alive(r, B, now, sd):
     """Найстарший валідний сетап у бік sd (від M3), стоп якого ще не зачеплено."""
     m0 = min(B)
@@ -243,6 +252,20 @@ def grabbed(B, now, sd, e, sl):
     p = p[p.index.normalize() == p.index[-1].normalize()]
     lv = p.l.min() if sd > 0 else p.h.max()
     return bool(sd * (sl - lv) < 0 < sd * (e - lv))
+
+
+def day_fvg(D, now, sd, sl):
+    """Дно лежить у денній FVG у наш бік: 0 — ні, 1 — так, 2 — так, і ціна в ній уперше. D — денні свічки."""
+    d = D[D.index < pd.Timestamp(now).normalize()]
+    if len(d) < 4:
+        return 0
+    h, l, c, x = (d.h.values, d.l.values, d.c.values, sl) if sd > 0 else (-d.l.values, -d.h.values, -d.c.values, -sl)
+    best = 0
+    for p in (np.flatnonzero(l[2:] > h[:-2]) + 2)[-12:]:
+        lo, hi = h[p - 2], l[p]
+        if lo <= x <= hi and not (c[p + 1:] < lo).any():
+            best = max(best, 2 if not len(l[p + 1:]) or l[p + 1:].min() > hi else 1)
+    return best
 
 
 def step(t, r, B):
@@ -328,6 +351,7 @@ def report(S):
     s.append(stat_line("🧪 Дно лише на незвичних ТФ", only))
     s.append(stat_line("💧 Зняли вчорашній мінімум чи максимум", [t for t in done if t.get("liq")]))
     s.append(peak_line("💧 Їхній піковий R", [t for t in done if t.get("liq")]))
+    s.append(stat_line("🧲 Денна FVG за нас", [t for t in done if t.get("dfvg")]))
     ex = [t for t in done if t.get("blx")]
     s += [stat_line("🔎 Екзотичний ТФ був проти", ex), stat_line("Екзотичний ТФ не заважав", [t for t in done if not t.get("blx")])]
     both = [t for t in done if t.get("r3") is not None]
@@ -458,6 +482,8 @@ def text(t, r, B, bot, sym):
         s.append(f"🔎 Ще не закрили FVG на {ranges(t['wait'])}")
     if t.get("liq"):
         s.append(f"💧 {'Дно зняло вчорашній мінімум' if lg else 'Вершина зняла вчорашній максимум'}")
+    if t.get("dfvg"):
+        s.append(f"🧲 {'Дно' if lg else 'Вершина'} в денній FVG" + (", ціна в ній уперше" if t["dfvg"] == 2 else ""))
     if t["opp"]:
         s.append(f"👀 Проти нас ще живий {'шорт' if lg else 'лонг'} {name(t['opp'])}")
     lab = bot.cache_label(sym)
@@ -514,7 +540,7 @@ def cycle(bot, cache, S, send=True, real=None):
                 o = alive(r, B, x.now, -x.sd)
                 S["n"] = S.get("n", 0) + 1
                 t = dict(id=S["n"], sym=sym, f=int(x.f), sd=int(x.sd), e=float(x.e), sl=float(x.sl), base=int(x.base), blx=int(x.blx), seen=[int(q) for q in x.seen], wait=[int(q) for q in x.wait],
-                         near=float(min(x.near, 99)), zone=None if x.near > 98 else float(x.zone), ztf=int(x.ztf), t=str(x.now), liq=grabbed(B, x.now, x.sd, x.e, x.sl), depth=round(float(x.depth), 2),
+                         near=float(min(x.near, 99)), zone=None if x.near > 98 else float(x.zone), ztf=int(x.ztf), t=str(x.now), liq=grabbed(B, x.now, x.sd, x.e, x.sl), dfvg=day_fvg(days(cache, sym), x.now, x.sd, x.sl), depth=round(float(x.depth), 2),
                          last=str(x.now), last3=str(x.now), r3=None, mfe=0.0, mae=0.0, zone_on=None, cs=round(float(cs), 3), opp=int(o.f) if o else 0, dec=None, R=None)
                 fresh.append(t)
                 if send:
