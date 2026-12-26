@@ -457,6 +457,7 @@ def cycle(bot, cache, S, send=True, real=None):
             B = frames(cache, sym, mt)
             if min(B, default=99) > mt:
                 continue
+            cache.ok_at = pd.Timestamp.now(tz="UTC")
             nowx = B[min(B)].index[-1] + pd.Timedelta(minutes=min(B))
             r = signals(B, sorted({m for m in ENTRY if m in B}))
             for t in S["trades"]:
@@ -549,9 +550,17 @@ class DukaSource:
     def ask(self, params):
         """Не частіше ніж раз на секунду; якщо джерело просить зачекати (429) — чекаємо."""
         import time
+        import requests
         for wait in (20, 45, 90, 0):
             time.sleep(max(self.last + 1.0 - time.time(), 0))
-            r = self.s.get("https://freeserv.dukascopy.com/2.0/index.php", timeout=25, params=params)
+            for last_try in (False, True):                 # джерело часом рве з'єднання — пробуємо ще раз
+                try:
+                    r = self.s.get("https://freeserv.dukascopy.com/2.0/index.php", timeout=25, params=params)
+                    break
+                except requests.exceptions.RequestException:
+                    if last_try:
+                        raise
+                    time.sleep(3)
             self.last = time.time()
             if r.status_code != 429 or not wait:
                 break
@@ -586,17 +595,9 @@ class DukaSource:
 
 
 def best_source(bot, src):
-    """Dukascopy, якщо відповідає і дані свіжі; інакше те, що було."""
-    try:
-        d = DukaSource()
-        q = d.bars("EURUSD", "1m", pd.Timestamp.now(tz="UTC") - pd.Timedelta(hours=6))
-        if len(q) >= 60 and (q.high > q.low).mean() > .5:
-            print("→ дані з Dukascopy", flush=True)
-            return d
-        print(f"Dukascopy: мало даних ({len(q)})", flush=True)
-    except Exception as e:
-        print(f"Dukascopy недоступний: {type(e).__name__}", flush=True)
-    return src
+    """Лише Dukascopy. На старе джерело не переходимо: 25.12 у свято бот так наслав фейкових сигналів. Мовчить — чекаємо."""
+    print("→ дані з Dukascopy", flush=True)
+    return DukaSource()
 
 
 def make_cache(bot, src):
@@ -657,6 +658,7 @@ def loop(bot, src, deadline):
     import traceback
     from datetime import datetime
     cache = prepare(bot, src)
+    cache.ok_at = pd.Timestamp.now(tz="UTC")
     st = bot.load_state()
     S = st.setdefault("fractal", {"trades": [], "sent": [], "n": 0})
     if not S.get("hello"):
@@ -682,6 +684,9 @@ def loop(bot, src, deadline):
             cycle(bot, cache, S)
         except Exception:
             traceback.print_exc()
+        if pd.Timestamp.now(tz="UTC") - cache.ok_at > pd.Timedelta(minutes=30) and S.get("quiet") != f"{datetime.now(bot.LOCAL_TZ):%d.%m}":
+            bot.send_text("⚠️ Джерело цін не відповідає вже 30 хвилин. Сигналів поки немає, чекаю.")
+            S["quiet"] = f"{datetime.now(bot.LOCAL_TZ):%d.%m}"
         S["sent"] = S["sent"][-1500:]
         S["trades"] = S["trades"][-1500:]
         bot.save_state(st)
