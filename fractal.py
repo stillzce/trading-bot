@@ -694,3 +694,38 @@ def loop(bot, src, deadline):
         poll(bot, S, now + max(1.0, 60 - now % 60 + 5))
         bot.save_state(st)
     print("Завершую.", flush=True)
+
+
+def check(bot, src):                                       # розбір 24.12, не для main
+    global TAIL
+    TAIL = 4000
+    cache = prepare(bot, src)
+    J = [("EURUSD", "11:05", 5, 1), ("NAS100", "14:45", 15, -1), ("XAUUSD", "15:05", 5, 1), ("US500", "15:21", 3, -1), ("NZDUSD", "15:36", 3, -1), ("AUDUSD", "18:00", 30, -1)]
+    for n, (sym, hm, f, sd) in enumerate(J, 1):
+        try:
+            B = frames(cache, sym, 1)
+            r = signals(B, ENTRY)
+            t = pd.Timestamp("2026-12-24 " + hm)
+            q = r[(r.f == f) & (r.sd == sd) & ((r.now - t).abs() <= pd.Timedelta(minutes=3))]
+            if not len(q):
+                print("DBG", n, sym, "не знайдено", r[(r.now - t).abs() < pd.Timedelta(minutes=20)][["f", "now", "sd", "blk", "sweep"]].values.tolist())
+                continue
+            x = q.iloc[0]
+            d = B[1]
+            g = d[d.index >= x.now]
+            R = abs(x.e - x.sl)
+            up = (((g.h - x.e) if sd > 0 else (x.e - g.l)) / R).to_numpy()
+            dn = (((g.l - x.e) if sd > 0 else (x.e - g.h)) / R).to_numpy()
+            z = np.flatnonzero(dn <= -1)
+            k = z[0] if len(z) else len(up) - 1
+            p = int(up[:k + 1].argmax())
+            print(f"DBG {n} {sym} {name(f)} {x.now:%H:%M} e={x.e:.5f} sl={x.sl:.5f} R={R / x.e * 1e4:.1f}bp base={name(x.base)} seen={ranges(x.seen)} wait={ranges(x.wait)} sweep={x.sweep} depth={x.depth:.2f} near={x.near:.2f}@{x.ztf} low={x.lowt} "
+                  f"ПІК {up[:k + 1].max():.2f}R о {g.index[p]:%d %H:%M} найгірше до піка {dn[:p + 1].min():.2f} | {'стоп ' + str(g.index[z[0]])[8:16] if len(z) else 'без стопа до ' + str(d.index[-1])[8:16]} зараз {sd * (d.c.iloc[-1] - x.e) / R:.2f}")
+            E, F, W = setup(B)
+            print("DBG   WT*бік (мін останніх 3 | зараз):", " ".join(f"{name(m)}:{(sd * W[m][i - 2:i + 1]).min():.0f}|{sd * W[m][i]:.0f}" for m in (1, 2, 3, 5, 7, 10, 15, 20, 30, 45, 60, 120, 240) for i in [np.searchsorted(E[m], np.datetime64(x.now), side="right") - 1]))
+            j, top, bt, t0, t1 = F[1][sd]
+            w = (t0 <= np.datetime64(x.now)) & (t1 > np.datetime64(x.now)) & (top > sd * x.e) & (bt < sd * x.e + R)
+            o = r[(r.sd == -sd) & (r.blk == 0) & (r.now >= pd.Timestamp(x.lowt)) & (r.now <= x.now + pd.Timedelta(hours=3))]
+            print(f"DBG   FVG M1 проти в межах 1R: {w.sum()} | зустрічні: {[(name(a), str(b)[11:16], str(s)) for a, b, s in zip(o.f, o.now, o.sweep)][:14]}")
+        except Exception as e:
+            print("DBG", n, sym, type(e).__name__, str(e)[:200])
