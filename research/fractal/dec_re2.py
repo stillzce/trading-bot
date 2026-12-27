@@ -34,5 +34,5 @@ def pos(m):   # по одній угоді на ринок і бік; новий
             j=int(np.searchsorted(T,t,side='right'));h=np.flatnonzero(lo[j:]<=sd*x.sl);free=T[j+h[0]] if len(h) else t+np.timedelta64(48,'h');free=min(free,t+np.timedelta64(48,'h'));k[q.index.get_loc(x.Index)]=True
     return k
 for n,m in(('Усі',np.ones(len(q),bool)),('А+Б',A|Bm),('Повтор',Rm),('А+Б+Повтор',A|Bm|Rm)):
-    k=pos(m);x=R[k];z=q[k];print(n,'угод',k.sum(),'≥1R',y[k].sum(),round(y[k].mean(),2),'потолок',round(x.sum()),'PF',round(x[x>0].sum()/-x[x<0].sum(),1),'макс-5%',round(.95*z.pk.max(),1),{a:int((z.pk>=a).sum()) for a in(1,3,5,10,20)},'пропущено ≥1R сетапів',int(((pk>=1)&~m).sum()),'макс проп',round(.95*pk[~m].max(),1))
+    k=pos(m);x=R[k];z=q[k];print(n,'угод',k.sum(),'≥1R',y[k].sum(),round(y[k].mean(),2),'потолок',round(x.sum()),'PF',round(x[x>0].sum()/-x[x<0].sum(),1),'макс-5%',round(.95*z.pk.max(),1),{a:int((z.pk>=a).sum()) for a in(1,3,5,10,20)},'пропущено ≥1R сетапів',int(((pk>=1)&~m).sum()),'макс проп',round(.95*pk[~m].max(initial=0),1))
 z=q[pos(A|Bm|Rm)];z[['s','f','now','sd','e','sl','pk']].sort_values('now').to_csv('dec_dyn.csv',index=False)
