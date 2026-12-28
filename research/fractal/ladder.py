@@ -1,62 +1,54 @@
-"""Драбина ТФ: для кожного кандидата — де є це дно (bot) і де FVG у нозі ще відкрита (op), на КОЖНІЙ хвилині M1..H1 і вище."""
-import sys;sys.path.insert(0,'/home/claude/wtf')
-import numpy as np,pandas as pd,fractal as X
-def zak(o,h,l,c,sd,i,k,t,R,atr):
-    '''якість закріпу; усе в напрямку угоди'''
-    H,Lo,K,O=(h,l,c,o) if sd>0 else(-l,-h,-c,-o);sw=0;sp=0
-    pv=[j for j in range(max(k+1,i-15),i-1) if H[j]>H[j-1] and H[j]>=H[j+1]]
-    for j in pv:
-        if H[i]>H[j] and K[i]<=H[j]: sw=1
-        if j<i-2 and H[i-1]>H[j] and K[i-1]<=H[j]: sp=1
-    rg=max(H[i]-Lo[i],1e-12);return ((K[i]-t)/atr,(K[i]-t)/R,i-k,sw,sp,(K[i]-O[i])/rg,(H[i]-K[i])/rg,len(pv),R/atr)
-ALL=list(range(1,61))+[75,90,120,150,180,240,360]
-def cand(B,entry):
-    E,F,W=X.setup(B);MS=sorted(B);WB,OWN,LB,AGE,MERGE,BACK,Z=X.WB,X.OWN,X.LB,X.AGE,X.MERGE,X.BACK,X.Z
-    low=lambda g,sd:B[g].l.values if sd>0 else -B[g].h.values
-    zone={};zo={};ml={}
-    for g in MS:
-        for sd in(1,-1):
-            s=pd.Series(sd*W[g]);zone[g,sd]=s.rolling(WB).min().values<=-Z;zo[g,sd]=s.rolling(OWN).min().values<=-Z;ml[g,sd]=pd.Series(low(g,sd)).rolling(WB).min().values
-    out=[]
-    for f in entry:
-        b=B[f];c=b.c.values;AT=pd.Series(b.h.values-b.l.values).rolling(14).mean().values;OO,HH,LL=b.o.values,b.h.values,b.l.values;lt=b.index.values.astype('datetime64[ns]');hi=[g for g in MS if g>f];KX={g:np.searchsorted(E[g],E[f],side='right')-1 for g in hi}
-        for sd in(1,-1):
-            L,K=low(f,sd),sd*c;lm=pd.Series(L).rolling(LB).min().values;az=zo[f,sd].copy()
-            for g in hi: k=KX[g];az|=np.where(k>=0,zone[g,sd][np.maximum(k,0)],False)
-            js,tp=F[f][sd][:2];used=-1
-            for i in np.flatnonzero(az[60:]&(K[60:]>K[59:-1]))+60:
-                s=max(i-AGE,0);k=s+int(np.argmin(L[s:i+1]))
-                if k==used or L[k]>lm[k]+1e-12: continue
-                g=np.searchsorted(js,min(k+2,i))-1
-                if g<0 or js[g]<k-3: continue
-                t=tp[g];n=1
-                while g>0 and js[g]-js[g-1]<=MERGE and js[g-1]>=k-BACK: g-=1;t=max(t,tp[g]);n+=1
-                if not(K[i]>t and K[i-1]<=t): continue
-                used=k;now,SL,e=E[f][i],L[k],K[i];R=e-SL;bot=0;op=0;near=np.inf
-                if zo[f,sd][i]: bot|=1
-                for a,q in enumerate(hi,1):
-                    x=KX[q][i]
-                    if x>WB and zone[q,sd][x] and (ml[q,sd][x]<=SL+.15*R or lt[k]>=E[q][x]): bot|=1<<a
-                    J,T,Bt,t0,t1=F[q][sd];x1=np.searchsorted(t0,now,side='right');x0=max(x1-60,0);w=(t1[x0:x1]>now)&(T[x0:x1]>e)
-                    if w.any():
-                        near=min(near,max((Bt[x0:x1][w].min()-e)/R,0))
-                        if (J[x0:x1][w]>=x-BACK).any(): op|=1<<a
-                if bot: out.append((f,now,sd,sd*e,sd*SL,bot,op,near,n)+zak(OO,HH,LL,c,sd,i,k,t,R,AT[i]))
-    return pd.DataFrame(out,columns='f now sd e sl bot op near nf mA mR age sw sp body wick npv RA'.split()).sort_values(['now','f']).reset_index(drop=True)
-def judge(r,tfs,use,gap=None,top=360):
-    """use — які ТФ враховуємо; gap — скільки поспіль ТФ без дна дозволено в драбині (None = будь-які)."""
-    base=np.zeros(len(r),int);blk=np.zeros(len(r),int)
-    for z,(f,bo,op) in enumerate(zip(r.f.values,r.bot.values,r.op.values)):
-        L=[f]+[g for g in tfs if g>f];b=0;miss=0;B_=0;bo=int(bo);op=int(op)
-        for a,q in enumerate(L):
-            if q>top: break
-            if a and q not in use: continue
-            if bo>>a&1: b=q;miss=0
-            elif b or gap is not None:
-                miss+=1
-                if gap is not None and miss>gap and b: break
-        if not b: base[z]=0;blk[z]=-1;continue
-        for a,q in enumerate(L):
-            if a and q in use and q<=b and op>>a&1: B_=q
-        base[z]=b;blk[z]=B_
-    return base,blk
+# research only: супровід S30->S45->M1->... за правилом Богдана (28.12). Бід/аск із тіків, S15.
+import sys,os;sys.path.insert(0,'/home/claude/wtf')
+import numpy as np,pandas as pd,fractal as X,warnings;warnings.filterwarnings('ignore')
+from exl import get
+from multiprocessing import Pool
+OLD=dict(XAUUSD='XAU',NAS100='NAS',US500='SPX',GER40='DAX')
+# одиниця = 15 с; час розтягнуто ×4, щоб працював той самий код сигналів
+U=[2,3,4,8,12,20,40,60,120,180,240,480,960];X.STD={2,3,4,12,20,60,120,240,480,960};T0=pd.Timestamp('2026-01-01');S0=pd.Timestamp('2026-12-03')
+real=lambda t:T0+(pd.DatetimeIndex(t)-T0)/4
+def bars(d,sec):
+    k=d.index.normalize();k=k+pd.to_timedelta(((d.index-k)//pd.Timedelta(seconds=sec))*sec,unit='s');r=d.groupby(k).agg(X.AG);return r
+def one(s):
+    z=np.load(f'sec/{s}_s15.npz');ix=pd.to_datetime(z['t'],unit='s').tz_localize('UTC').tz_convert('America/New_York').tz_localize(None)+pd.Timedelta(hours=7)
+    q=pd.DataFrame({k:z[k] for k in z.files if k!='t'},index=ix);q=q[~q.index.duplicated()].sort_index();q=q[q.index.dayofweek<5];d=q[['bo','bh','bl','bc']].set_axis(list('ohlc'),axis=1)
+    try: old,_=get(OLD.get(s,s));old=old[(old.index<d.index[0])&(old.index>d.index[0]-pd.Timedelta(days=160))]
+    except Exception: old=None
+    B={}
+    for u in U:
+        b=bars(d,u*15)
+        if old is not None and u>=20: b=pd.concat([bars(old,u*15),b])
+        if len(b)<100: continue
+        b=b[~b.index.duplicated()];b.index=T0+(b.index-T0)*4;B[u]=b
+    r=X.signals(B,[u for u in B if u<=480],since=np.datetime64(T0+(d.index[0]-T0)*4));r=r[(r.blk==0)&~r.sweep.astype(bool)].copy();r['rt']=real(r.now)
+    T=(d.index+pd.Timedelta(seconds=15)).values;D=pd.concat([old,d]) if old is not None else d;D=D.resample('1D').agg({'h':'max','l':'min'}).dropna();D=D[D.h>D.l];at=(D.h-D.l).rolling(10,min_periods=2).mean().shift(1).reindex(d.index.normalize()).ffill().values
+    opp={sd:r[r.sd==-sd].sort_values('rt') for sd in(1,-1)};last={};nid=0;out=[]
+    RT={sd:(o.rt.values,o.f.values,o.base.values) for sd,o in opp.items()}
+    for x in r[r.f>=4].sort_values(['now','f']).itertuples():
+        t=np.datetime64(x.rt);j=int(np.searchsorted(T,t,side='right'));R=abs(x.e-x.sl)
+        if x.rt<S0 or j>=len(T)-240 or R<=0 or not at[j-1]>0: continue
+        m=False
+        for w in reversed(last.get(x.sd,[])):
+            if t-w[1]>np.timedelta64(48,'h'): break
+            if abs(x.sl-w[0])<=.03*at[j-1]: m=True;break
+        last.setdefault(x.sd,[]).append((x.sl,t))
+        if m: continue
+        n=min(len(T),j+4*1440*10);sd=x.sd;v=q
+        if sd>0: ent=q.ac.values[j-1];hi,lo,cl,op=(q[k].values[j:n]-ent for k in('bh','bl','bc','bo'));sl=x.sl-ent
+        else: ent=q.bc.values[j-1];hi,lo,cl,op=(ent-q[k].values[j:n] for k in('al','ah','ac','ao'));sl=ent-x.sl
+        hit=np.flatnonzero(lo<=sl);st=hit[0] if len(hit) else 10**9;Tn=T[j:n];M=len(cl);loss=min(sl,op[st])/R if st<M else None
+        def ex(tt):   # вихід за часом tt (закриття свічки)
+            i=np.searchsorted(Tn,tt,side='right')-1 if tt is not None else M-1;i=min(max(i,0),M-1)
+            return (loss if st<=i else cl[i]/R),min(i,st)
+        a=np.searchsorted(RT[sd][0],t,side='right');tt,ff,bb=(k[a:] for k in RT[sd]);g=lambda k:tt[np.flatnonzero(k)[0]] if k.any() else None
+        rec=dict(s=s,f=x.f/4,rt=x.rt,sd=sd,e=ent,sl=x.sl,cs=float((q.ac-q.bc).values[j-1]/R),pk=float(max(hi[:min(st,M)].max(),0)/R) if st else 0.)
+        rules=dict(S30=(ff>=2),S45=(ff>=3),M1=(ff>=4),M3=(ff>=12),M5=(ff>=20),L_S30=(ff>=bb),L_M1=(ff>=4)&(ff>=bb),L_M3=(ff>=12)&(ff>=bb),L_ent=(ff>=min(x.f,960))&(ff>=bb),L_base=(ff>=x.base))
+        for k,c in rules.items(): rec[k],i=ex(g(c));rec['h_'+k]=i/240
+        for G in(1,3,5,10):
+            w=np.flatnonzero(hi>=G*R);w=w[0] if len(w) else 10**9;rec[f'T{G}']=G if w<st else loss if st<M else cl[-1]/R
+        out.append(rec)
+    return pd.DataFrame(out)
+if __name__=='__main__':
+    SS=[f[:-8] for f in os.listdir('sec')]
+    with Pool(2) as p: q=pd.concat(p.map(one,SS,chunksize=1),ignore_index=True)
+    q.to_pickle('ladder.pkl');exec(open('ladder_rep.py').read())
