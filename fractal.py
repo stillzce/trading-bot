@@ -315,7 +315,12 @@ def report(S):
     ex = [t for t in done if t.get("blx")]
     s += [stat_line("🔎 Екзотичний ТФ був проти", ex), stat_line("Екзотичний ТФ не заважав", [t for t in done if not t.get("blx")])]
     both = [t for t in done if t.get("r3") is not None]
-    s += ["", "<b>Вихід</b>", stat_line("По молодшому ТФ", both), stat_line("Ті самі входи з ціллю 3R", both, "r3")]
+    s += ["", "<b>Вихід</b>", stat_line("Як вів бот", both), stat_line("Ті самі входи з ціллю 3R", both, "r3")]
+    two = [dict(t, was=t["old"]["R"]) for t in done if t.get("old", {}).get("R") is not None]
+    s += ["", "<b>Ведення сходинками (з 28.12)</b>", stat_line("Сходинками від M1", two), stat_line("Як було раніше", two, "was")]
+    sec = [t for t in done if t.get("dec") == "y" and t.get("lt")]
+    s.append(stat_line("✅ Беру, якби виходити і на секундах", [dict(t, rx=t["R"] if t.get("rs") is None else t["rs"]) for t in sec], "rx"))
+    s.append(stat_line("✅ Беру, ті самі угоди від M1", sec))
     notes = [t for t in S["trades"] if t.get("note")][-15:]
     if notes:
         s.append("\n<b>Останні примітки</b>")
@@ -431,7 +436,7 @@ def text(t, r, B, bot, sym):
         s.append(f"⚠️ Попереду FVG {name(t['ztf'])}: " + ("ціна вже в ній" if t["near"] <= 0.02 else f"{bot.fmt(t['zone'])}, це {t['near']:.1f}R"))
     else:
         s.append("Шлях чистий: FVG проти нас ближче 5R немає")
-    s.append(f"Вхід на {name(t['f'])}, а вихід бот веде по {name(LTF[t['f']])}")
+    s.append("Веду сходинками: з «Беру» від S10, без відповіді від M1")
     if not set(t["seen"]) & STD:
         s.append(f"🧪 {'Дно' if lg else 'Вершину'} видно лише на {ranges(t['seen'])}. На звичних ТФ {'його' if lg else 'її'} немає")
     if t["cs"] >= .25:
@@ -449,7 +454,13 @@ def text(t, r, B, bot, sym):
     return "\n".join(s)
 
 
+def open_old(t):
+    """Чи була б угода відкрита за старим виходом: від цього залежить фільтр повторів входу, тож ведення на входи не впливає."""
+    return t["old"].get("R") is None if "old" in t else t.get("R") is None
+
+
 def cycle(bot, cache, S, send=True, real=None):
+    import lead
     fresh = []
     for sym in bot.SYMBOLS:
         try:
@@ -462,20 +473,22 @@ def cycle(bot, cache, S, send=True, real=None):
             for t in S["trades"]:
                 if t["sym"] == sym and t.get("r3") is None:
                     step3(t, B)
-                if t["sym"] != sym or t.get("R") is not None:
+                if t["sym"] != sym or not open_old(t):
                     continue
-                for kind, v, why, ts in step(t, r, B):
+                if t.get("R") is None:
+                    lead.start(t)
+                o_ = t["old"]
+                for kind, v, why, ts in step(o_, r, B):          # старий спосіб виходу рахуємо мовчки, для порівняння
                     quiet = t.get("dec") == "n" or (t["f"] < 3 and t.get("dec") != "y")
-                    if kind == "zone" and not quiet:
+                    if kind == "zone" and not quiet and t.get("R") is None:
                         what = f"дійшли до FVG {name(t['ztf'])}" if why == "зона" else "є 1R"
-                        t.setdefault("mids", []).append(bot.send_text(
-                            f"#{t['id']} {sym}: {what} ({v:+.1f}R). Тепер ведемо по {name(LTF[t['f']])}: вихід на сетапі проти нас", t["mid"]))
+                        t.setdefault("mids", []).append(bot.send_text(f"#{t['id']} {sym}: {what} ({v:+.1f}R)", t["mid"]))
                     if kind == "exit":
-                        t["R"], t["why"] = round(float(v), 2), why
-                        if t["f"] < 3 and t.get("dec") != "y":
-                            continue                           # M1–M2 без відповіді «Беру» — рахуємо мовчки
-                        t.setdefault("mids", []).append(bot.send_text(
-                            f"{'🏁' if v > 0 else '✖️'} #{t['id']} {sym}: {why}, <b>{v:+.1f}R</b> (максимум був {t['mfe']:+.1f}R)", t["mid"]))
+                        o_["R"] = round(float(v), 2)
+            try:
+                lead.minute(bot, cache, S, sym, B)
+            except Exception as e:                             # збій ведення не має зачепити входи
+                print(f"{sym}: ведення: {type(e).__name__}: {str(e)[:150]}", flush=True)
             age = pd.Timedelta(minutes=4)
             real_ = real if real is not None else pd.Timestamp.now(tz="UTC")
             for x in r[(r.blk == 0) & ~r.sweep.astype(bool) & r.f.isin(ENTRY)].sort_values("f", ascending=False).itertuples():
@@ -489,7 +502,7 @@ def cycle(bot, cache, S, send=True, real=None):
                 cs = COST.get(sym, 1e-4) * x.e / R
                 if cs > 1:                                     # спред більший за стоп — торгувати нема чого
                     continue
-                if any(t["sym"] == sym and t["sd"] == x.sd and t.get("R") is None and abs(t["sl"] - x.sl) < .15 * R
+                if any(t["sym"] == sym and t["sd"] == x.sd and open_old(t) and abs(t["sl"] - x.sl) < .15 * R
                        and x.f < 3 * t["f"] for t in S["trades"]):
                     continue                                   # те саме дно вже було; повтор лише з ТФ, утричі старшого
                 o = alive(r, B, x.now, -x.sd)
@@ -667,7 +680,7 @@ def loop(bot, src, deadline):
                       "Напиши <b>звіт</b>, щоб побачити рахунок. Реальних угод немає.")
         S["hello"] = 1
         bot.save_state(st)
-    if S.get("hello") != 2:
+    if S.get("hello") not in (2, 3):
         bot.send_text("🔧 <b>Що змінилось з 24.12</b>\n"
                       "• Точні ціни Dukascopy для всіх 9 активів: фейкових сигналів має стати набагато менше.\n"
                       "• Входи на кожній хвилині M1–M10 і вище. M1–M2 приходять без звуку, бо їх багато.\n"
@@ -676,6 +689,17 @@ def loop(bot, src, deadline):
                       "Реальних угод немає.")
         S["hello"] = 2
         bot.save_state(st)
+    if S.get("hello") != 3:
+        bot.send_text("🪜 <b>Нове: ведення сходинками</b>\n"
+                      "Натисни <b>✅ Беру</b>, і я стежу за сетапами проти тебе: S10 → S15 → S30 → S45 → M1…M10 → M15 → M30 → M45 → H1 → H1.5 → H2 → H4 → H6 → H8 → H12 → D1.\n"
+                      "• Пишу, коли розворот піднявся на новий ТФ. S10 і S15 без звуку.\n"
+                      "• Секунди лише попереджають. Вихід показую, коли розворот підтвердився від M1 і вище на найстаршому ТФ, де його видно.\n"
+                      "• У «звіт» видно, що краще: сходинки, старий вихід чи вихід на секундах.\n"
+                      "Входи ті самі. Реальних угод бот не відкриває і не закриває.")
+        S["hello"] = 3
+        bot.save_state(st)
+    import lead
+    secs = lead.Seconds(cache.src)
     print(f"fractal до {deadline:%H:%M}: {', '.join(bot.SYMBOLS)}", flush=True)
     while datetime.now(bot.LOCAL_TZ) < deadline:
         try:
@@ -686,6 +710,12 @@ def loop(bot, src, deadline):
         S["trades"] = S["trades"][-1500:]
         bot.save_state(st)
         now = time.time()
-        poll(bot, S, now + max(1.0, 60 - now % 60 + 5))
+        until = now + max(1.0, 60 - now % 60 + 5)
+        while time.time() < until:                         # між хвилинами: кнопки і секунди для угод «Беру»
+            try:
+                lead.fast(bot, cache, S, secs)
+            except Exception:
+                traceback.print_exc()
+            poll(bot, S, min(until, time.time() + 8))
         bot.save_state(st)
     print("Завершую.", flush=True)
