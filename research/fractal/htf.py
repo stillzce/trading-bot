@@ -1,48 +1,32 @@
-import sys;sys.path.insert(0,'/home/claude/wtf')
-import numpy as np,pandas as pd,fractal as X
+import sys;sys.path[:0]=['/home/claude/wtf','/home/claude/w']
+import numpy as np,pandas as pd,ctypes as C,fractal as X,warnings;warnings.filterwarnings('ignore')
 from exl import get
 from multiprocessing import Pool
-b0=pd.read_pickle('left5.pkl').reset_index(drop=True)
+L=C.CDLL('/home/claude/w/z.so');I=lambda a:np.ascontiguousarray(a,dtype=np.int64).ctypes.data_as(C.c_void_p);D=lambda a:np.ascontiguousarray(a,dtype=np.float64).ctypes.data_as(C.c_void_p)
+q0=pd.read_pickle('nctx.pkl')[['s','f','now','sd','e','sl','r1','r3','r5','cs','peak']]
 def one(s):
-    d,_=get(s);q=b0[b0.s==s].copy();n=q.now.values.astype('datetime64[ns]');sd=q.sd.values;e=q.e.values;sl=q.sl.values
-    D=d.resample('1D').agg(X.AG).dropna();P={'H4':X.res(d,240),'D':D,'W':D.resample('W-SUN').agg(X.AG).dropna(),'M':D.resample('MS').agg(X.AG).dropna(),'Q':D.resample('QS').agg(X.AG).dropna()}
-    end={'H4':lambda i:i+pd.Timedelta('4h'),'D':lambda i:i+pd.Timedelta('1D'),'W':lambda i:i+pd.Timedelta('1D'),'M':lambda i:i+pd.offsets.MonthBegin(1),'Q':lambda i:i+pd.offsets.QuarterBegin(1,startingMonth=1)}
-    De=(D.index+pd.Timedelta('1D')).values.astype('datetime64[ns]');kd=np.searchsorted(De,n,side='right')-1;dl,dh=D.l.values,D.h.values
-    for g,B in P.items():
-        E=pd.DatetimeIndex([end[g](i) for i in B.index]).values.astype('datetime64[ns]');k=np.searchsorted(E,n,side='right')-1;h,l,c=B.h.values,B.l.values,B.c.values;N=len(q)
-        pr=np.zeros(N,bool);fr=np.zeros(N,bool);fu=np.zeros(N,bool);fv=np.zeros(N,bool);fv1=np.zeros(N,bool);ag=np.zeros(N,bool);inr=np.full(N,np.nan)
-        pl=np.flatnonzero((l[1:-1]<l[:-2])&(l[1:-1]<=l[2:]))+1;ph=np.flatnonzero((h[1:-1]>h[:-2])&(h[1:-1]>=h[2:]))+1
-        J=np.arange(2,len(B));bull=J[l[2:]>h[:-2]];bear=J[h[2:]<l[:-2]];st=np.searchsorted(De,E,side='right')  # перший день після закриття свічки
-        for i in range(N):
-            K=k[i]
-            if K<3: continue
-            u=sd[i]>0;V=l if u else h;S=1 if u else -1
-            if g!='H4': lv=V[K];pr[i]=(S*(sl[i]-lv)<0)&(S*(e[i]-lv)>0)
-            a=(pl if u else ph);a=a[max(np.searchsorted(a,K-1,side='right')-8,0):np.searchsorted(a,K-1,side='right')]
-            for p in a:
-                lv=V[p]
-                if S*(sl[i]-lv)<0<S*(e[i]-lv):
-                    fr[i]=True
-                    if g!='H4':
-                        w=(dl if u else dh)[st[p+1]:kd[i]+1] if st[p+1]<=kd[i] else []   # чи торкались після формування і до сьогодні
-                        if len(w)==0 or (w.min()>lv if u else w.max()<lv): fu[i]=True
-            for own,arr in((True,bull if u else bear),(False,bear if u else bull)):
-                z=np.searchsorted(arr,K,side='right');
-                for p in arr[max(z-12,0):z]:
-                    if u==own: lo,hi=h[p-2],l[p]      # бичача прогалина
-                    else: lo,hi=h[p],l[p-2]
-                    if own:
-                        cl=c[p+1:K+1];alive=not((cl<lo).any() if u else (cl>hi).any())
-                        if alive and lo<=sl[i]<=hi:
-                            fv[i]=True;mid=(l if u else h)[p+1:K+1]
-                            if len(mid)==0 or ((mid.min()>hi) if u else (mid.max()<lo)): fv1[i]=True
-                    else:
-                        cl=c[p+1:K+1];alive=not((cl>hi).any() if u else (cl<lo).any())
-                        if alive and lo<=e[i]<=hi: ag[i]=True
-            rng=h[max(K-19,0):K+1].max()-l[max(K-19,0):K+1].min();inr[i]=(sl[i]-l[max(K-19,0):K+1].min())/rng if u else (h[max(K-19,0):K+1].max()-sl[i])/rng
-        if g!='H4': q['prev_'+g]=pr;q['frU_'+g]=fu
-        q['fr_'+g+'x']=fr;q['fvg_'+g+'x']=fv;q['fvg1_'+g+'x']=fv1;q['inFVGagainst_'+g]=ag;q['pos_'+g]=inr
-    return q
+    q=q0[q0.s==s].sort_values(['now','f'],ascending=[True,False]).reset_index(drop=True);keep=[];La={1:[],-1:[]}
+    for t,sd,e,sl in zip(q.now.values,q.sd,q.e,q.sl):
+        a=La[sd];ok=not any(t-tt<np.timedelta64(48,'h') and abs(x-sl)<.25*abs(e-sl) for x,tt in a[-40:]);keep.append(ok)
+        if ok:a.append((sl,t))
+    q=q[keep].reset_index(drop=True);d,_=get(s);d=d[~d.index.duplicated()].sort_index();n=len(d);te=(d.index+pd.Timedelta(minutes=5)).values
+    for m in(15,30,60,240):
+        b=X.res(d,m);en=(b.index+pd.Timedelta(minutes=m)).values
+        for sd in(1,-1):
+            h,l,c=(b.h.values,b.l.values,b.c.values) if sd>0 else (-b.l.values,-b.h.values,-b.c.values);h5=np.ascontiguousarray(d.h.values if sd>0 else -d.l.values,dtype=float)
+            j=np.flatnonzero(h[2:]<l[:-2])+2;lo,hi=h[j],l[j-2]
+            # закриття тілом вище дальнього краю на своєму ТФ
+            cl=np.full(len(j),len(b));st=[]                      # наступний бар із c>hi
+            for x,k in enumerate(j):
+                w=c[k+1:k+400];y=np.flatnonzero(w>hi[x]);cl[x]=k+1+y[0] if len(y) else min(k+400,len(b))
+            B=np.searchsorted(te,en[j],side='left')+1;E=np.where(cl<len(b),np.searchsorted(te,en[np.minimum(cl,len(b)-1)],side='left')+1,n+1)
+            t1,t2,t3=(np.zeros(len(j),np.int64) for _ in range(3));lo,hi=np.ascontiguousarray(lo),np.ascontiguousarray(hi);B,E=B.astype(np.int64),E.astype(np.int64)
+            L.ev(C.c_long(len(j)),C.c_long(n),I(B),I(E),D(lo),D(hi),D(h5),t1.ctypes.data_as(C.c_void_p),t2.ctypes.data_as(C.c_void_p),t3.ctypes.data_as(C.c_void_p))
+            ix=q.index[q.sd==sd];t=np.searchsorted(te,q.now.values[ix],side='right').astype(np.int64);p=(sd*q.e.values[ix]).astype(float);R=(q.e-q.sl).abs().values[ix]
+            for mode in range(4):
+                a,f,u=(np.zeros(len(ix)) for _ in range(3));L.near(C.c_long(len(ix)),C.c_long(len(j)),I(t),D(p),I(B),I(E),D(lo),D(hi),I(t1),I(t2),I(t3),C.c_int(mode),C.c_long(min(400*m//5,20000)),*(v.ctypes.data_as(C.c_void_p) for v in(a,f,u)))
+                q.loc[ix,f'n{m}_{mode}']=a/R;q.loc[ix,f'x{m}_{mode}']=f/R;q.loc[ix,f'u{m}_{mode}']=u
+    print(s,len(q),flush=True);return q
 if __name__=='__main__':
-    with Pool(2) as p: q=pd.concat(p.map(one,list(b0.s.unique()),chunksize=1),ignore_index=True)
-    q.to_pickle('htf.pkl')
+    with Pool(2) as p: q=pd.concat(p.map(one,sorted(q0.s.unique()),chunksize=1),ignore_index=True)
+    q.to_pickle('htf.pkl');print(q.shape)
