@@ -3,7 +3,7 @@
 База  = найстарший ТФ, де це саме дно/вершина (WT у зоні). FVG беремо з бази; немає на базі — з ТФ нижче.
 FVG поспіль = одна зона. Свіп фрактала свічкою входу → це не закріп, сигналу немає. Незакрита FVG у цій нозі на ТФ від входу до бази → невалідно, чекаємо.
 Перевірка йде на кожній хвилині M1–M30, далі кожні 5 хв до H1, і H2–H6. Те, чого немає серед звичних ТФ (STD):
-вони не ховають сигнал, а лише попереджають (blx).
+вони лише попереджають (blx), крім найстаршого ТФ дна: поки його FVG не закрита, сигналу немає (29.12).
 """
 import numpy as np
 import pandas as pd
@@ -142,8 +142,8 @@ def signals(B, entry, since=None):
                         else:
                             blx = q
                             wait.append(q)
-                if not set(seen) & STD and base in wait:
-                    blk = base                                   # дно лише на незвичному ТФ: спершу закріп на ньому самому (№10, 23.12)
+                if base in wait:
+                    blk = base                                   # найстарше дно на будь-якому ТФ: спершу закріп на ньому самому (№10 23.12, #138 29.12)
                 out.append((f, now, sd, sd * e, sd * SL, base, blk, blx, near, sd * nbot, ntf, sd * t, lt[k], tuple(seen), tuple(wait), swept(b, sd, i, k),
                             (e - t) / max((b.h.values - b.l.values)[max(i - 13, 0):i + 1].mean(), 1e-12)))
     r = pd.DataFrame(out, columns="f now sd e sl base blk blx near zone ztf lvl lowt seen wait sweep depth".split())
