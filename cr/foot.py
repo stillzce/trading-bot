@@ -13,7 +13,7 @@ def day(d):
     else: return ('ЗБІЙ',d)
     n=z.namelist()[0];hd=not z.open(n).read(1).isdigit()
     x=pd.read_csv(z.open(n),header=0 if hd else None,usecols=[1,2,5,6]);x.columns=['p','q','t','m'];x=x[x.p>0]
-    m=(x.t.values//60000).astype('int64');b=np.floor(np.log(x.p.values)/2e-4).astype('int64');u=(x.p*x.q).values;sl=x.m.astype(str).str.lower().eq('true').values   # maker=покупець → продаж по ринку
+    m=(x.t.values//60000).astype('int64');b=np.floor((np.log(x.p.values)+12)/2e-4).astype('int64');u=(x.p*x.q).values;sl=x.m.astype(str).str.lower().eq('true').values   # maker=покупець → продаж по ринку
     k=(m<<20)|b;o=np.argsort(k,kind='stable');k,uu,ss=k[o],u[o],sl[o];i=np.flatnonzero(np.r_[True,k[1:]!=k[:-1]])
     buy=np.add.reduceat(np.where(ss,0,uu),i);sel=np.add.reduceat(np.where(ss,uu,0),i);kk=k[i]
     g=pd.DataFrame({'m':m,'u':u,'s':sl});q=np.quantile(u,[.99,.999]);j=np.flatnonzero(u>=q[0])                                    # великі угоди дня: час (мс), ціна, розмір, бік

@@ -6,13 +6,13 @@ def raw(s):
     o=pickle.loads(lzma.decompress(b''.join(open(f,'rb').read() for f in sorted(glob.glob(f'/home/claude/rf2/foot/{s}USDT.*')))));o['m']=np.cumsum(o['dm'].astype('int64'));return o
 def one(s):
     if not glob.glob(f'/home/claude/rf2/foot/{s}USDT.*'): return None
-    o=raw(s);m,b,by,se=o['m'],o['b'].astype('int64'),o['buy'].astype(float),o['sel'].astype(float);bm=o['bt']//60000;bp=np.log(o['bp'])/2e-4;bu=o['bu'].astype(float)
+    o=raw(s);m,b,by,se=o['m'],o['b'].astype('int64'),o['buy'].astype(float),o['sel'].astype(float);bm=o['bt']//60000;bp=(np.log(o['bp'])+12)/2e-4;bu=o['bu'].astype(float)
     z=np.load(f'flow/{s}.npz');t=z['t']//60;ix=X.to_ny(pd.to_datetime(z['t'],unit='s',utc=True)).values;PC=z['c'].astype(float);hi,lo=z['h'].astype(float),z['l'].astype(float)
     k='XAUUSD' if s=='XAU' else s;q=H[(H.s==k)&(H.k!='sec')].reset_index(drop=True);out=[]
     J=np.searchsorted(ix,(q.now-pd.Timedelta(minutes=1)).values,side='right')-1          # остання закрита хвилина
     for i,(j,sd,e,sl,R,f,ba) in enumerate(zip(J,q.sd,q.e,q.sl,q.R,q.f,q.base)):
         if j<1500 or t[j]<m[0]+1440 or t[j]>m[-1] or abs((q.now[i]-pd.Timestamp(ix[j])).total_seconds())>180: continue
-        off=PC[j]-e if s=='XAU' else 0.;E=np.log(e+off)/2e-4;S=np.log(sl+off)/2e-4;r=abs(E-S)
+        off=PC[j]-e if s=='XAU' else 0.;E=(np.log(e+off)+12)/2e-4;S=(np.log(sl+off)+12)/2e-4;r=abs(E-S)
         if r<2: continue
         W=int(np.clip(30*max(ba,f),60,1440));a=j-W+1;x=(lo[a:j+1] if sd>0 else -hi[a:j+1]);lv=sd*(sl+off)+.05*R;hit=np.flatnonzero(x<=lv);jb=a+(hit[-1] if len(hit) else len(x)-1-np.argmin(x[::-1]))     # хвилина дна: остання, що торкалась рівня стопа
         while jb>a and x[jb-a-1]<x[jb-a]: jb-=1
