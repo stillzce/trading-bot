@@ -12,8 +12,8 @@ jobs:
       fail-fast: false
       max-parallel: 8
       matrix:
-        s: [BTC, ETH, SOL]
-        y: [2021, 2022, 2023, 2024, 2025]
+        s: [XRP, BNB, DOGE, ADA, LINK, LTC]
+        y: [2021, 2022, 2023, 2024, 2025, 2026]
     steps:
       - uses: actions/checkout@v4
         with: {sparse-checkout: cr}
