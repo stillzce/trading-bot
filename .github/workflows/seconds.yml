@@ -1,25 +1,39 @@
-name: research-s1
+name: research-s1b
 on:
   push:
     branches: [research-seconds]
-    paths: [s1.py, .github/workflows/seconds.yml]
+    paths: [s1b.py, .github/workflows/seconds.yml]
 permissions: {contents: write}
 jobs:
-  get:
+  one:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      max-parallel: 9
-      matrix:
-        s: [EURUSD, GBPUSD, XAUUSD, AUDUSD, NZDUSD, USDCAD, NAS100, US500, GER40]
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
       - run: pip install -q numpy pandas requests
-      - run: python s1.py ${{ matrix.s }}
+      - run: python s1b.py US500 "2026-12-18 00:00" "2026-12-21 23:00" _x 4 1800
       - run: |
           git config user.name "github-actions[bot]"; git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add data; git commit -qm "1 с ${{ matrix.s }}"
+          git add data; git commit -qm "1 с US500 18-21.12"
+          for i in 1 2 3 4 5; do git push origin HEAD:research-seconds && break; sleep 4; git pull -q --rebase origin research-seconds; done
+  rest:
+    needs: one
+    runs-on: ubuntu-latest
+    timeout-minutes: 130
+    strategy:
+      fail-fast: false
+      max-parallel: 9
+      matrix:
+        a: ["EURUSD 2026-12-11", "GBPUSD 2026-12-09", "XAUUSD 2026-12-09", "AUDUSD 2026-12-10", "NZDUSD 2026-12-17", "USDCAD 2026-12-11", "NAS100 2026-12-15", "US500 2026-12-17", "GER40 2026-12-15"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q numpy pandas requests
+      - run: python s1b.py ${{ matrix.a }} "2026-12-28 12:00" _r 2 7000
+      - run: |
+          git config user.name "github-actions[bot]"; git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add data; git commit -qm "1 с ${{ matrix.a }}"
           for i in 1 2 3 4 5 6 7 8; do git push origin HEAD:research-seconds && break; sleep $((RANDOM % 8 + 1)); git pull -q --rebase origin research-seconds; done
