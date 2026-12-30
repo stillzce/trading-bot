@@ -1,19 +1,25 @@
-name: research-today
+name: research-s1
 on:
   push:
     branches: [research-seconds]
-    paths: [today.py, .github/workflows/seconds.yml]
+    paths: [s1.py, .github/workflows/seconds.yml]
 permissions: {contents: write}
 jobs:
   get:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 9
+      matrix:
+        s: [EURUSD, GBPUSD, XAUUSD, AUDUSD, NZDUSD, USDCAD, NAS100, US500, GER40]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
       - run: pip install -q numpy pandas requests
-      - run: python today.py
+      - run: python s1.py ${{ matrix.s }}
       - run: |
           git config user.name "github-actions[bot]"; git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add data; git commit -qm "хвилинки за сьогодні"; git push origin HEAD:research-seconds
+          git add data; git commit -qm "1 с ${{ matrix.s }}"
+          for i in 1 2 3 4 5 6 7 8; do git push origin HEAD:research-seconds && break; sleep $((RANDOM % 8 + 1)); git pull -q --rebase origin research-seconds; done
