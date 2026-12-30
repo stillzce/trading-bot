@@ -1,0 +1,31 @@
+name: research-crypto-footprint
+on:
+  push:
+    branches: [research-flow]
+    paths: ["cr/**", .github/workflows/cr.yml]
+permissions: {contents: write}
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 170
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        s: [BTC, ETH, SOL]
+        y: [2021, 2022, 2023, 2024, 2025]
+    steps:
+      - uses: actions/checkout@v4
+        with: {sparse-checkout: cr}
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q numpy pandas requests scipy
+      - run: |
+          sudo mkdir -p /home/claude/w /home/claude/rf2 /home/claude/wtf; sudo chown -R $USER /home/claude; cp cr/*.py cr/cnt.c /home/claude/w/; cp cr/fractal.py /home/claude/wtf/
+          cd /home/claude/w; gcc -O3 -shared -fPIC cnt.c -o cnt.so; python kl.py ${{ matrix.s }} ${{ matrix.y }}; python go.py ${{ matrix.s }} ${{ matrix.y }} his
+          cd /home/claude/rf2; python /home/claude/w/foot.py ${{ matrix.s }}USDT ${{ matrix.y }}-01-01 ${{ matrix.y }}-12-31; python /home/claude/w/go.py ${{ matrix.s }} ${{ matrix.y }} fp
+      - run: |
+          mkdir -p fpc; cp /home/claude/rf2/fpc/* fpc/
+          git config user.name "github-actions[bot]"; git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add --sparse fpc; git commit -qm "футпринт-ознаки ${{ matrix.s }} ${{ matrix.y }}"
+          for i in 1 2 3 4 5 6 7 8 9; do git push origin HEAD:research-flow && break; sleep $((RANDOM % 9 + 1)); git pull -q --rebase origin research-flow; done
